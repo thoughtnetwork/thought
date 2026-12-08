@@ -60,18 +60,19 @@ QValidator::State ThoughtAddressEntryValidator::validate(QString &input, int &po
             ++idx;
     }
 
-    // Validation
+    // Validation: allow Base58 and Bech32m (P2PQH tht1.../ttht1.../dtht1.../rtht1...)
+    // alphanumeric characters at entry time; ThoughtAddressCheckValidator enforces exact
+    // Base58Check or Bech32m checksum & HRP rules via CThoughtAddress::IsValid().
     QValidator::State state = QValidator::Acceptable;
     for (int idx = 0; idx < input.size(); ++idx)
     {
         int ch = input.at(idx).unicode();
 
-        if (((ch >= '0' && ch<='9') ||
-            (ch >= 'a' && ch<='z') ||
-            (ch >= 'A' && ch<='Z')) &&
-            ch != 'l' && ch != 'I' && ch != '0' && ch != 'O')
+        if ((ch >= '0' && ch <= '9') ||
+            (ch >= 'a' && ch <= 'z') ||
+            (ch >= 'A' && ch <= 'Z'))
         {
-            // Alphanumeric and not a 'forbidden' character
+            // Alphanumeric character valid in Base58 or Bech32m
         }
         else
         {
