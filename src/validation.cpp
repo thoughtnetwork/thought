@@ -488,6 +488,8 @@ unsigned int GetP2SHSigOpCount(const CTransaction& tx, const CCoinsViewCache& in
         const CTxOut &prevout = coin.out;
         if (prevout.scriptPubKey.IsPayToScriptHash())
             nSigOps += prevout.scriptPubKey.GetSigOpCount(tx.vin[i].scriptSig);
+        else if (prevout.scriptPubKey.IsPayToPQPubKeyHash())
+            nSigOps += 5;
     }
     return nSigOps;
 }
@@ -895,7 +897,22 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
 
         // Check against previous transactions
         // This is done last to help prevent CPU exhaustion denial-of-service attacks.
-        if (!CheckInputs(tx, state, view, true, STANDARD_SCRIPT_VERIFY_FLAGS, true))
+        const bool fPQCActive = (chainActive.Height() + 1 >= Params().GetConsensus().nPQCHeight);
+        if (!fPQCActive) {
+            BOOST_FOREACH(const CTxOut& txout, tx.vout) {
+                if (txout.scriptPubKey.IsPayToPQPubKeyHash())
+                    return state.Invalid(false, REJECT_NONSTANDARD, "bad-txns-pqc-not-active");
+            }
+        }
+
+        unsigned int nStandardFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+        unsigned int nMandatoryFlags = MANDATORY_SCRIPT_VERIFY_FLAGS;
+        if (fPQCActive) {
+            nStandardFlags |= SCRIPT_VERIFY_PQC;
+            nMandatoryFlags |= SCRIPT_VERIFY_PQC;
+        }
+
+        if (!CheckInputs(tx, state, view, true, nStandardFlags, true))
             return false; // state filled in by CheckInputs
 
         // Check again against just the consensus-critical mandatory script
@@ -907,7 +924,7 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
         // There is a similar check in CreateNewBlock() to prevent creating
         // invalid blocks, however allowing such transactions into the mempool
         // can be exploited as a DoS attack.
-        if (!CheckInputs(tx, state, view, true, MANDATORY_SCRIPT_VERIFY_FLAGS, true))
+        if (!CheckInputs(tx, state, view, true, nMandatoryFlags, true))
         {
             return error("%s: BUG! PLEASE REPORT THIS! ConnectInputs failed against MANDATORY but not STANDARD flags %s, %s",
                 __func__, hash.ToString(), FormatStateMessage(state));
@@ -1421,7 +1438,7 @@ void UpdateCoins(const CTransaction& tx, CCoinsViewCache& inputs, int nHeight)
 
 bool CScriptCheck::operator()() {
     const CScript &scriptSig = ptxTo->vin[nIn].scriptSig;
-    if (!VerifyScript(scriptSig, scriptPubKey, nFlags, CachingTransactionSignatureChecker(ptxTo, nIn, cacheStore), &error)) {
+    if (!VerifyScript(scriptSig, scriptPubKey, nFlags, CachingTransactionSignatureChecker(ptxTo, nIn, amount, cacheStore), &error)) {
         return false;
     }
     return true;
@@ -2108,6 +2125,11 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
 
     if (VersionBitsState(pindex->pprev, chainparams.GetConsensus(), Consensus::DEPLOYMENT_BIP147, versionbitscache) == THRESHOLD_ACTIVE) {
         flags |= SCRIPT_VERIFY_NULLDUMMY;
+    }
+
+    // Start enforcing v0.18.5 P2PQH / OP_CHECKPQSIG at nPQCHeight
+    if (pindex->nHeight >= chainparams.GetConsensus().nPQCHeight) {
+        flags |= SCRIPT_VERIFY_PQC;
     }
 
     int64_t nTime2 = GetTimeMicros(); nTimeForks += nTime2 - nTime1;

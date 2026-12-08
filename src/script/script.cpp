@@ -218,6 +218,24 @@ bool CScript::IsPayToScriptHash() const
             (*this)[22] == OP_EQUAL);
 }
 
+bool CScript::IsPayToPQPubKeyHash() const
+{
+    return (this->size() == 36 &&
+            (*this)[0] == 0x01 &&
+            ((*this)[1] == 0x01 || (*this)[1] == 0x02) &&
+            (*this)[2] == 0x20 &&
+            (*this)[35] == OP_CHECKPQSIG);
+}
+
+bool CScript::IsPayToPQPubKeyHash(uint8_t& schemeId, std::vector<unsigned char>& pkHash) const
+{
+    if (!IsPayToPQPubKeyHash())
+        return false;
+    schemeId = (*this)[1];
+    pkHash.assign(this->begin() + 3, this->begin() + 35);
+    return true;
+}
+
 bool CScript::IsPayToPublicKey() const
 {
     // Test for pay-to-pubkey CScript with both

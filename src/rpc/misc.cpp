@@ -4,6 +4,7 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+#include "crypto/pqc/pqc.h"
 #include "base58.h"
 #include "clientversion.h"
 #include "init.h"
@@ -214,6 +215,16 @@ public:
             if (whichType == TX_MULTISIG)
                 obj.push_back(Pair("sigsrequired", nRequired));
         }
+        return obj;
+    }
+
+    UniValue operator()(const CPQKeyID &pqKeyID) const {
+        UniValue obj(UniValue::VOBJ);
+        obj.push_back(Pair("isscript", false));
+        obj.push_back(Pair("ispqc", true));
+        obj.push_back(Pair("scheme_id", (int)pqKeyID.nScheme));
+        obj.push_back(Pair("scheme", pqc::SchemeName(pqKeyID.nScheme)));
+        obj.push_back(Pair("p2pqh_hash", HexStr(pqKeyID.hash.begin(), pqKeyID.hash.end())));
         return obj;
     }
 };

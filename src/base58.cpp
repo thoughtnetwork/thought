@@ -3,6 +3,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "base58.h"
+#include "bech32.h"
 
 #include "hash.h"
 #include "uint256.h"
@@ -222,6 +223,7 @@ public:
 
     bool operator()(const CKeyID& id) const { return addr->Set(id); }
     bool operator()(const CScriptID& id) const { return addr->Set(id); }
+    bool operator()(const CPQKeyID& id) const { return addr->Set(id); }
     bool operator()(const CNoDestination& no) const { return false; }
 };
 
@@ -229,19 +231,88 @@ public:
 
 bool CThoughtAddress::Set(const CKeyID& id)
 {
+    fIsBech32m = false;
+    pqKeyID = CPQKeyID();
+    strBech32HRP.clear();
     SetData(Params().Base58Prefix(CChainParams::PUBKEY_ADDRESS), &id, 20);
     return true;
 }
 
 bool CThoughtAddress::Set(const CScriptID& id)
 {
+    fIsBech32m = false;
+    pqKeyID = CPQKeyID();
+    strBech32HRP.clear();
     SetData(Params().Base58Prefix(CChainParams::SCRIPT_ADDRESS), &id, 20);
+    return true;
+}
+
+bool CThoughtAddress::Set(const CPQKeyID& id)
+{
+    if (!id.IsValid())
+        return false;
+    vchVersion.clear();
+    vchData.clear();
+    fIsBech32m = true;
+    pqKeyID = id;
+    strBech32HRP = Params().Bech32HRP();
     return true;
 }
 
 bool CThoughtAddress::Set(const CTxDestination& dest)
 {
     return boost::apply_visitor(CThoughtAddressVisitor(this), dest);
+}
+
+bool CThoughtAddress::SetString(const char* psz)
+{
+    if (!psz) return false;
+    return SetString(std::string(psz));
+}
+
+bool CThoughtAddress::SetString(const std::string& str)
+{
+    std::string hrp;
+    uint8_t scheme = 0;
+    unsigned char pk_hash[32];
+    if (bech32::DecodeP2PQH(str, hrp, scheme, pk_hash)) {
+        vchVersion.clear();
+        vchData.clear();
+        fIsBech32m = true;
+        strBech32HRP = hrp;
+        uint256 h;
+        memcpy(h.begin(), pk_hash, 32);
+        pqKeyID = CPQKeyID(scheme, h);
+        return true;
+    }
+    fIsBech32m = false;
+    pqKeyID = CPQKeyID();
+    strBech32HRP.clear();
+    return CBase58Data::SetString(str);
+}
+
+std::string CThoughtAddress::ToString() const
+{
+    if (fIsBech32m) {
+        if (!pqKeyID.IsValid() || strBech32HRP.empty())
+            return "";
+        return bech32::EncodeP2PQH(strBech32HRP, pqKeyID.nScheme, pqKeyID.hash.begin());
+    }
+    return CBase58Data::ToString();
+}
+
+int CThoughtAddress::CompareTo(const CThoughtAddress& other) const
+{
+    if (fIsBech32m != other.fIsBech32m)
+        return fIsBech32m ? 1 : -1;
+    if (fIsBech32m) {
+        if (strBech32HRP < other.strBech32HRP) return -1;
+        if (strBech32HRP > other.strBech32HRP) return 1;
+        if (pqKeyID < other.pqKeyID) return -1;
+        if (other.pqKeyID < pqKeyID) return 1;
+        return 0;
+    }
+    return CBase58Data::CompareTo(other);
 }
 
 bool CThoughtAddress::IsValid() const
@@ -251,6 +322,9 @@ bool CThoughtAddress::IsValid() const
 
 bool CThoughtAddress::IsValid(const CChainParams& params) const
 {
+    if (fIsBech32m) {
+        return pqKeyID.IsValid() && strBech32HRP == params.Bech32HRP();
+    }
     bool fCorrectSize = vchData.size() == 20;
     bool fKnownVersion = vchVersion == params.Base58Prefix(CChainParams::PUBKEY_ADDRESS) ||
                          vchVersion == params.Base58Prefix(CChainParams::SCRIPT_ADDRESS);
@@ -261,6 +335,8 @@ CTxDestination CThoughtAddress::Get() const
 {
     if (!IsValid())
         return CNoDestination();
+    if (fIsBech32m)
+        return pqKeyID;
     uint160 id;
     memcpy(&id, &vchData[0], 20);
     if (vchVersion == Params().Base58Prefix(CChainParams::PUBKEY_ADDRESS))
@@ -273,7 +349,7 @@ CTxDestination CThoughtAddress::Get() const
 
 bool CThoughtAddress::GetIndexKey(uint160& hashBytes, int& type) const
 {
-    if (!IsValid()) {
+    if (!IsValid() || fIsBech32m) {
         return false;
     } else if (vchVersion == Params().Base58Prefix(CChainParams::PUBKEY_ADDRESS)) {
         memcpy(&hashBytes, &vchData[0], 20);
@@ -290,7 +366,7 @@ bool CThoughtAddress::GetIndexKey(uint160& hashBytes, int& type) const
 
 bool CThoughtAddress::GetKeyID(CKeyID& keyID) const
 {
-    if (!IsValid() || vchVersion != Params().Base58Prefix(CChainParams::PUBKEY_ADDRESS))
+    if (!IsValid() || fIsBech32m || vchVersion != Params().Base58Prefix(CChainParams::PUBKEY_ADDRESS))
         return false;
     uint160 id;
     memcpy(&id, &vchData[0], 20);
@@ -298,9 +374,22 @@ bool CThoughtAddress::GetKeyID(CKeyID& keyID) const
     return true;
 }
 
+bool CThoughtAddress::GetPQKeyID(CPQKeyID& pqKeyIDOut) const
+{
+    if (!IsValid() || !fIsBech32m)
+        return false;
+    pqKeyIDOut = pqKeyID;
+    return true;
+}
+
 bool CThoughtAddress::IsScript() const
 {
-    return IsValid() && vchVersion == Params().Base58Prefix(CChainParams::SCRIPT_ADDRESS);
+    return IsValid() && !fIsBech32m && vchVersion == Params().Base58Prefix(CChainParams::SCRIPT_ADDRESS);
+}
+
+bool CThoughtAddress::IsPQC() const
+{
+    return IsValid() && fIsBech32m;
 }
 
 void CThoughtSecret::SetKey(const CKey& vchSecret)

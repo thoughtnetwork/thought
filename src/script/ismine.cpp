@@ -82,6 +82,9 @@ isminetype IsMine(const CKeyStore &keystore, const CScript& scriptPubKey)
             return ISMINE_SPENDABLE;
         break;
     }
+    case TX_PQ_PUBKEYHASH:
+        // Wired to keystore PQC key storage in WS-2.3
+        break;
     }
 
     if (keystore.HaveWatchOnly(scriptPubKey)) {

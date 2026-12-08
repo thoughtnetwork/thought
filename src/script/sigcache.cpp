@@ -63,6 +63,20 @@ public:
         CSHA256().Write(nonce.begin(), 32).Write(hash.begin(), 32).Write(&pubkey[0], pubkey.size()).Write(&vchSig[0], vchSig.size()).Finalize(entry.begin());
     }
 
+    void
+    ComputePQEntry(uint256& entry, uint8_t schemeId, const uint256& hash, const std::vector<unsigned char>& vchSig, const std::vector<unsigned char>& pubkey)
+    {
+        unsigned char domain = 0x01;
+        CSHA256()
+            .Write(nonce.begin(), 32)
+            .Write(&domain, 1)
+            .Write(&schemeId, 1)
+            .Write(hash.begin(), 32)
+            .Write(pubkey.empty() ? NULL : &pubkey[0], pubkey.size())
+            .Write(vchSig.empty() ? NULL : &vchSig[0], vchSig.size())
+            .Finalize(entry.begin());
+    }
+
     bool
     Get(const uint256& entry, const bool erase)
     {
@@ -108,6 +122,19 @@ bool CachingTransactionSignatureChecker::VerifySignature(const std::vector<unsig
     if (signatureCache.Get(entry, !store))
         return true;
     if (!TransactionSignatureChecker::VerifySignature(vchSig, pubkey, sighash))
+        return false;
+    if (store)
+        signatureCache.Set(entry);
+    return true;
+}
+
+bool CachingTransactionSignatureChecker::VerifyPQSignature(uint8_t schemeId, const std::vector<unsigned char>& vchSig, const std::vector<unsigned char>& vchPubKey, const uint256& sighash) const
+{
+    uint256 entry;
+    signatureCache.ComputePQEntry(entry, schemeId, sighash, vchSig, vchPubKey);
+    if (signatureCache.Get(entry, !store))
+        return true;
+    if (!TransactionSignatureChecker::VerifyPQSignature(schemeId, vchSig, vchPubKey, sighash))
         return false;
     if (store)
         signatureCache.Set(entry);

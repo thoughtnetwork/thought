@@ -28,6 +28,29 @@ public:
     CScriptID(const uint160& in) : uint160(in) {}
 };
 
+/** A reference to a v0.18.5 P2PQH destination: (scheme_id, SHA256(scheme_id || pk)). */
+class CPQKeyID
+{
+public:
+    uint8_t nScheme;
+    uint256 hash; // Raw 32-byte SHA256(nScheme || pk) in wire byte order
+
+    CPQKeyID() : nScheme(0), hash() {}
+    CPQKeyID(uint8_t schemeIn, const uint256& hashIn) : nScheme(schemeIn), hash(hashIn) {}
+
+    bool IsValid() const { return nScheme == 0x01 || nScheme == 0x02; }
+
+    friend bool operator==(const CPQKeyID& a, const CPQKeyID& b) {
+        return a.nScheme == b.nScheme && a.hash == b.hash;
+    }
+    friend bool operator!=(const CPQKeyID& a, const CPQKeyID& b) {
+        return !(a == b);
+    }
+    friend bool operator<(const CPQKeyID& a, const CPQKeyID& b) {
+        return a.nScheme < b.nScheme || (a.nScheme == b.nScheme && a.hash < b.hash);
+    }
+};
+
 static const unsigned int MAX_OP_RETURN_RELAY = 83; //!< bytes (+1 for OP_RETURN, +2 for the pushdata opcodes)
 extern bool fAcceptDatacarrier;
 extern unsigned nMaxDatacarrierBytes;
@@ -52,6 +75,7 @@ enum txnouttype
     TX_SCRIPTHASH,
     TX_MULTISIG,
     TX_NULL_DATA,
+    TX_PQ_PUBKEYHASH,
 };
 
 class CNoDestination {
@@ -65,9 +89,10 @@ public:
  *  * CNoDestination: no destination set
  *  * CKeyID: TX_PUBKEYHASH destination
  *  * CScriptID: TX_SCRIPTHASH destination
+ *  * CPQKeyID: TX_PQ_PUBKEYHASH destination
  *  A CTxDestination is the internal data type encoded in a CThoughtAddress
  */
-typedef boost::variant<CNoDestination, CKeyID, CScriptID> CTxDestination;
+typedef boost::variant<CNoDestination, CKeyID, CScriptID, CPQKeyID> CTxDestination;
 
 const char* GetTxnOutputType(txnouttype t);
 

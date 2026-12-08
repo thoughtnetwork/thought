@@ -86,6 +86,7 @@ THOUGHT_CORE_H = \
   addrman.h \
   alert.h \
   base58.h \
+  bech32.h \
   bip39.h \
   bip39_english.h \
   blockencodings.h \
@@ -442,6 +443,7 @@ libthought_common_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
 libthought_common_a_SOURCES = \
   amount.cpp \
   base58.cpp \
+  bech32.cpp \
   bip39.cpp \
   chainparams.cpp \
   coins.cpp \

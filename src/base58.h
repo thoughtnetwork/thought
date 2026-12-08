@@ -102,22 +102,42 @@ public:
  * The data vector contains RIPEMD160(SHA256(cscript)), where cscript is the serialized redemption script.
  */
 class CThoughtAddress : public CBase58Data {
+private:
+    bool fIsBech32m;
+    CPQKeyID pqKeyID;
+    std::string strBech32HRP;
+
 public:
     bool Set(const CKeyID &id);
     bool Set(const CScriptID &id);
+    bool Set(const CPQKeyID &id);
     bool Set(const CTxDestination &dest);
+    bool SetString(const char* psz);
+    bool SetString(const std::string& str);
+    std::string ToString() const;
+    int CompareTo(const CThoughtAddress& other) const;
+
+    bool operator==(const CThoughtAddress& other) const { return CompareTo(other) == 0; }
+    bool operator!=(const CThoughtAddress& other) const { return CompareTo(other) != 0; }
+    bool operator<=(const CThoughtAddress& other) const { return CompareTo(other) <= 0; }
+    bool operator>=(const CThoughtAddress& other) const { return CompareTo(other) >= 0; }
+    bool operator< (const CThoughtAddress& other) const { return CompareTo(other) <  0; }
+    bool operator> (const CThoughtAddress& other) const { return CompareTo(other) >  0; }
+
     bool IsValid() const;
     bool IsValid(const CChainParams &params) const;
 
-    CThoughtAddress() {}
-    CThoughtAddress(const CTxDestination &dest) { Set(dest); }
-    CThoughtAddress(const std::string& strAddress) { SetString(strAddress); }
-    CThoughtAddress(const char* pszAddress) { SetString(pszAddress); }
+    CThoughtAddress() : fIsBech32m(false) {}
+    CThoughtAddress(const CTxDestination &dest) : fIsBech32m(false) { Set(dest); }
+    CThoughtAddress(const std::string& strAddress) : fIsBech32m(false) { SetString(strAddress); }
+    CThoughtAddress(const char* pszAddress) : fIsBech32m(false) { SetString(pszAddress); }
 
     CTxDestination Get() const;
     bool GetKeyID(CKeyID &keyID) const;
+    bool GetPQKeyID(CPQKeyID &pqKeyIDOut) const;
     bool GetIndexKey(uint160& hashBytes, int& type) const;
     bool IsScript() const;
+    bool IsPQC() const;
 };
 
 /**

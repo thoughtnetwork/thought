@@ -30,6 +30,7 @@ const char* GetTxnOutputType(txnouttype t)
     case TX_SCRIPTHASH: return "scripthash";
     case TX_MULTISIG: return "multisig";
     case TX_NULL_DATA: return "nulldata";
+    case TX_PQ_PUBKEYHASH: return "pqpubkeyhash";
     }
     return NULL;
 }
@@ -62,6 +63,18 @@ bool Solver(const CScript& scriptPubKey, txnouttype& typeRet, std::vector<std::v
         typeRet = TX_SCRIPTHASH;
         std::vector<unsigned char> hashBytes(scriptPubKey.begin()+2, scriptPubKey.begin()+22);
         vSolutionsRet.push_back(hashBytes);
+        return true;
+    }
+
+    // Shortcut for v0.18.5 pay-to-PQ-pubkey-hash (P2PQH):
+    // 0x01 <scheme_id> 0x20 <pk_hash[32]> OP_CHECKPQSIG
+    uint8_t pqScheme = 0;
+    std::vector<unsigned char> pqHash;
+    if (scriptPubKey.IsPayToPQPubKeyHash(pqScheme, pqHash))
+    {
+        typeRet = TX_PQ_PUBKEYHASH;
+        vSolutionsRet.push_back(std::vector<unsigned char>(1, pqScheme));
+        vSolutionsRet.push_back(pqHash);
         return true;
     }
 
@@ -186,6 +199,16 @@ bool ExtractDestination(const CScript& scriptPubKey, CTxDestination& addressRet)
         addressRet = CScriptID(uint160(vSolutions[0]));
         return true;
     }
+    else if (whichType == TX_PQ_PUBKEYHASH)
+    {
+        if (vSolutions.size() != 2 || vSolutions[0].size() != 1 || vSolutions[1].size() != 32)
+            return false;
+        CPQKeyID pqID(vSolutions[0][0], uint256(vSolutions[1]));
+        if (!pqID.IsValid())
+            return false;
+        addressRet = pqID;
+        return true;
+    }
     // Multisig txns have more than one address...
     return false;
 }
@@ -253,6 +276,15 @@ public:
     bool operator()(const CScriptID &scriptID) const {
         script->clear();
         *script << OP_HASH160 << ToByteVector(scriptID) << OP_EQUAL;
+        return true;
+    }
+
+    bool operator()(const CPQKeyID &pqKeyID) const {
+        script->clear();
+        if (!pqKeyID.IsValid())
+            return false;
+        std::vector<unsigned char> vchScheme(1, pqKeyID.nScheme);
+        *script << vchScheme << ToByteVector(pqKeyID.hash) << OP_CHECKPQSIG;
         return true;
     }
 };

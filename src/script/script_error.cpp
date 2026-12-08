@@ -69,6 +69,14 @@ const char* ScriptErrorString(const ScriptError serror)
             return "NOPx reserved for soft-fork upgrades";
         case SCRIPT_ERR_PUBKEYTYPE:
             return "Public key is neither compressed or uncompressed";
+        case SCRIPT_ERR_PQC_INVALID_SCHEME:
+            return "Unsupported or invalid PQC scheme_id";
+        case SCRIPT_ERR_PQC_INVALID_SCRIPTSIG:
+            return "Invalid P2PQH scriptSig encoding or size";
+        case SCRIPT_ERR_PQC_PKHASH_MISMATCH:
+            return "P2PQH public key hash does not match scriptPubKey";
+        case SCRIPT_ERR_PQC_SIG_VERIFY_FAILED:
+            return "P2PQH signature verification failed";
         case SCRIPT_ERR_UNKNOWN_ERROR:
         case SCRIPT_ERR_ERROR_COUNT:
         default: break;

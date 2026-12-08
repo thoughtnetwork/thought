@@ -6,6 +6,7 @@
 #include "interpreter.h"
 
 #include "primitives/transaction.h"
+#include "crypto/pqc/pqc.h"
 #include "crypto/ripemd160.h"
 #include "crypto/sha1.h"
 #include "crypto/sha256.h"
@@ -409,8 +410,17 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                 }
 
                 case OP_NOP1: case OP_NOP4: case OP_NOP5:
-                case OP_NOP6: case OP_NOP7: case OP_NOP8: case OP_NOP9: case OP_NOP10:
+                case OP_NOP6: case OP_NOP7: case OP_NOP8: case OP_NOP9:
                 {
+                    if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_NOPS)
+                        return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_NOPS);
+                }
+                break;
+
+                case OP_CHECKPQSIG: // OP_NOP10
+                {
+                    if (flags & SCRIPT_VERIFY_PQC)
+                        return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
                     if (flags & SCRIPT_VERIFY_DISCOURAGE_UPGRADABLE_NOPS)
                         return set_error(serror, SCRIPT_ERR_DISCOURAGE_UPGRADABLE_NOPS);
                 }
@@ -1144,9 +1154,87 @@ uint256 SignatureHash(const CScript& scriptCode, const CTransaction& txTo, unsig
     return ss.GetHash();
 }
 
+uint256 SignatureHashPQC(const CScript& scriptPubKey, const CTransaction& txTo, unsigned int nIn, int nHashType, CAmount amount)
+{
+    static const uint256 one(uint256S("0000000000000000000000000000000000000000000000000000000000000001"));
+    if (nIn >= txTo.vin.size()) {
+        return one;
+    }
+
+    static const char DOMAIN_STR[] = "ThoughtPQCv1";
+    unsigned char domainTag[32];
+    CSHA256().Write((const unsigned char*)DOMAIN_STR, sizeof(DOMAIN_STR) - 1).Finalize(domainTag);
+
+    uint256 hashPrevouts;
+    uint256 hashSequence;
+    uint256 hashOutputs;
+    uint256 hashExtraPayload;
+
+    if (!(nHashType & SIGHASH_ANYONECANPAY)) {
+        CHashWriter ss(SER_GETHASH, 0);
+        for (unsigned int n = 0; n < txTo.vin.size(); n++) {
+            ss << txTo.vin[n].prevout;
+        }
+        hashPrevouts = ss.GetHash();
+    }
+
+    if (!(nHashType & SIGHASH_ANYONECANPAY) && (nHashType & 0x1f) != SIGHASH_SINGLE && (nHashType & 0x1f) != SIGHASH_NONE) {
+        CHashWriter ss(SER_GETHASH, 0);
+        for (unsigned int n = 0; n < txTo.vin.size(); n++) {
+            ss << txTo.vin[n].nSequence;
+        }
+        hashSequence = ss.GetHash();
+    }
+
+    if ((nHashType & 0x1f) != SIGHASH_SINGLE && (nHashType & 0x1f) != SIGHASH_NONE) {
+        CHashWriter ss(SER_GETHASH, 0);
+        for (unsigned int n = 0; n < txTo.vout.size(); n++) {
+            ss << txTo.vout[n];
+        }
+        hashOutputs = ss.GetHash();
+    } else if ((nHashType & 0x1f) == SIGHASH_SINGLE && nIn < txTo.vout.size()) {
+        CHashWriter ss(SER_GETHASH, 0);
+        ss << txTo.vout[nIn];
+        hashOutputs = ss.GetHash();
+    }
+
+    if (txTo.nVersion == 3 && txTo.nType != TRANSACTION_NORMAL) {
+        CHashWriter ss(SER_GETHASH, 0);
+        if (!txTo.vExtraPayload.empty()) {
+            ss.write((const char*)&txTo.vExtraPayload[0], txTo.vExtraPayload.size());
+        }
+        hashExtraPayload = ss.GetHash();
+    }
+
+    uint32_t n32bitVersion = (uint32_t)(uint16_t)txTo.nVersion | ((uint32_t)(uint16_t)txTo.nType << 16);
+
+    CHashWriter ss(SER_GETHASH, 0);
+    ss.write((const char*)domainTag, 32);
+    ss << n32bitVersion;
+    ss << hashPrevouts;
+    ss << hashSequence;
+    ss << txTo.vin[nIn].prevout;
+    ss << *(const CScriptBase*)(&scriptPubKey);
+    ss << amount;
+    ss << txTo.vin[nIn].nSequence;
+    ss << hashOutputs;
+    ss << txTo.nLockTime;
+    ss << (uint32_t)nHashType;
+    ss << hashExtraPayload;
+    return ss.GetHash();
+}
+
 bool TransactionSignatureChecker::VerifySignature(const std::vector<unsigned char>& vchSig, const CPubKey& pubkey, const uint256& sighash) const
 {
     return pubkey.Verify(sighash, vchSig);
+}
+
+bool TransactionSignatureChecker::VerifyPQSignature(uint8_t schemeId, const std::vector<unsigned char>& vchSig, const std::vector<unsigned char>& vchPubKey, const uint256& sighash) const
+{
+    return pqc::Verify(schemeId,
+                       vchPubKey.empty() ? NULL : &vchPubKey[0], vchPubKey.size(),
+                       sighash.begin(), 32,
+                       vchSig.empty() ? NULL : &vchSig[0], vchSig.size());
 }
 
 bool TransactionSignatureChecker::CheckSig(const std::vector<unsigned char>& vchSigIn, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode) const
@@ -1168,6 +1256,28 @@ bool TransactionSignatureChecker::CheckSig(const std::vector<unsigned char>& vch
         return false;
 
     return true;
+}
+
+bool TransactionSignatureChecker::CheckPQSig(const std::vector<unsigned char>& vchSigIn, const std::vector<unsigned char>& vchPubKey, const CScript& scriptPubKey, uint8_t schemeId) const
+{
+    if (!pqc::IsValidScheme(schemeId))
+        return false;
+    if (vchSigIn.size() != pqc::SigSize(schemeId) + 1)
+        return false;
+    if (vchPubKey.size() != pqc::PubKeySize(schemeId))
+        return false;
+
+    int nHashType = vchSigIn.back();
+    int nBaseType = nHashType & (~SIGHASH_ANYONECANPAY);
+    if (nBaseType < SIGHASH_ALL || nBaseType > SIGHASH_SINGLE)
+        return false;
+    if ((nHashType & ~(SIGHASH_ANYONECANPAY | 0x03)) != 0)
+        return false;
+
+    std::vector<unsigned char> vchSig(vchSigIn.begin(), vchSigIn.end() - 1);
+    uint256 sighash = SignatureHashPQC(scriptPubKey, *txTo, nIn, nHashType, amount);
+
+    return VerifyPQSignature(schemeId, vchSig, vchPubKey, sighash);
 }
 
 bool TransactionSignatureChecker::CheckLockTime(const CScriptNum& nLockTime) const
@@ -1252,9 +1362,96 @@ bool TransactionSignatureChecker::CheckSequence(const CScriptNum& nSequence) con
     return true;
 }
 
+namespace {
+
+bool ParseP2PQHMinimalPush(CScript::const_iterator& pc, CScript::const_iterator end, std::vector<unsigned char>& out)
+{
+    if (pc >= end)
+        return false;
+    unsigned char op = *pc++;
+    size_t len = 0;
+    if (op >= 1 && op <= 75) {
+        len = op;
+    } else if (op == OP_PUSHDATA1) {
+        if (end - pc < 1)
+            return false;
+        len = *pc++;
+        if (len <= 75)
+            return false; // non-minimal
+    } else if (op == OP_PUSHDATA2) {
+        if (end - pc < 2)
+            return false;
+        len = (size_t)pc[0] | ((size_t)pc[1] << 8);
+        pc += 2;
+        if (len <= 255)
+            return false; // non-minimal
+    } else {
+        return false;
+    }
+    if ((size_t)(end - pc) < len)
+        return false;
+    out.assign(pc, pc + len);
+    pc += len;
+    return true;
+}
+
+bool VerifyP2PQHScript(const CScript& scriptSig, const CScript& scriptPubKey,
+                       uint8_t schemeId, const std::vector<unsigned char>& expectedPkHash,
+                       const BaseSignatureChecker& checker, ScriptError* serror)
+{
+    if (!pqc::IsValidScheme(schemeId) || expectedPkHash.size() != pqc::P2PQH_HASH_LEN) {
+        return set_error(serror, SCRIPT_ERR_PQC_INVALID_SCHEME);
+    }
+    if (scriptSig.size() > MAX_SCRIPT_SIZE) {
+        return set_error(serror, SCRIPT_ERR_SCRIPT_SIZE);
+    }
+
+    CScript::const_iterator pc = scriptSig.begin();
+    CScript::const_iterator end = scriptSig.end();
+    std::vector<unsigned char> vchSigWithHashType;
+    std::vector<unsigned char> vchPubKey;
+
+    if (!ParseP2PQHMinimalPush(pc, end, vchSigWithHashType))
+        return set_error(serror, SCRIPT_ERR_PQC_INVALID_SCRIPTSIG);
+    if (!ParseP2PQHMinimalPush(pc, end, vchPubKey))
+        return set_error(serror, SCRIPT_ERR_PQC_INVALID_SCRIPTSIG);
+    if (pc != end)
+        return set_error(serror, SCRIPT_ERR_PQC_INVALID_SCRIPTSIG);
+
+    if (vchSigWithHashType.size() != pqc::SigSize(schemeId) + 1)
+        return set_error(serror, SCRIPT_ERR_PQC_INVALID_SCRIPTSIG);
+    if (vchPubKey.size() != pqc::PubKeySize(schemeId))
+        return set_error(serror, SCRIPT_ERR_PQC_INVALID_SCRIPTSIG);
+
+    int nHashType = vchSigWithHashType.back();
+    int nBaseType = nHashType & (~SIGHASH_ANYONECANPAY);
+    if (nBaseType < SIGHASH_ALL || nBaseType > SIGHASH_SINGLE || (nHashType & ~(SIGHASH_ANYONECANPAY | 0x03)) != 0)
+        return set_error(serror, SCRIPT_ERR_SIG_HASHTYPE);
+
+    unsigned char computedHash[pqc::P2PQH_HASH_LEN];
+    if (!pqc::ComputeP2PQHHash(schemeId, &vchPubKey[0], vchPubKey.size(), computedHash))
+        return set_error(serror, SCRIPT_ERR_PQC_PKHASH_MISMATCH);
+    if (memcmp(computedHash, &expectedPkHash[0], pqc::P2PQH_HASH_LEN) != 0)
+        return set_error(serror, SCRIPT_ERR_PQC_PKHASH_MISMATCH);
+
+    if (!checker.CheckPQSig(vchSigWithHashType, vchPubKey, scriptPubKey, schemeId))
+        return set_error(serror, SCRIPT_ERR_PQC_SIG_VERIFY_FAILED);
+
+    return set_success(serror);
+}
+
+} // namespace
+
 bool VerifyScript(const CScript& scriptSig, const CScript& scriptPubKey, unsigned int flags, const BaseSignatureChecker& checker, ScriptError* serror)
 {
     set_error(serror, SCRIPT_ERR_UNKNOWN_ERROR);
+
+    // v0.18.5 P2PQH fast-path: bypasses legacy EvalScript() (keeping MAX_SCRIPT_ELEMENT_SIZE = 520 untouched)
+    uint8_t pqScheme = 0;
+    std::vector<unsigned char> pqHash;
+    if ((flags & SCRIPT_VERIFY_PQC) != 0 && scriptPubKey.IsPayToPQPubKeyHash(pqScheme, pqHash)) {
+        return VerifyP2PQHScript(scriptSig, scriptPubKey, pqScheme, pqHash, checker, serror);
+    }
 
     if ((flags & SCRIPT_VERIFY_SIGPUSHONLY) != 0 && !scriptSig.IsPushOnly()) {
         return set_error(serror, SCRIPT_ERR_SIG_PUSHONLY);

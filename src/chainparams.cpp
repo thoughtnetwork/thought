@@ -15,6 +15,7 @@
 #include "arith_uint256.h"
 
 #include <assert.h>
+#include <limits>
 
 #include <boost/assign/list_of.hpp>
 
@@ -198,6 +199,7 @@ public:
         consensus.BIP65Height = 0; // 00000000000076d8fcea02ec0963de4abfd01e771fec0863f960c2c64fe6f357
         consensus.BIP66Height = 0; // 00000000000b1fa2dfa312863570e13fae9ca7b5566cb27e55422620b469aefa
         consensus.DIP0001Height = 385627;
+        consensus.nPQCHeight = std::numeric_limits<int>::max(); // TODO: lock final mainnet H_185 activation height before release
         consensus.powLimit = uint256S("00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); // ~uint256(0) >> 20
         consensus.cuckooPowLimit = uint256S("00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.cuckooGraphSize = 24;
@@ -292,6 +294,7 @@ public:
 
         // Thought BIP44 coin type is '5'
         nExtCoinType = 5;
+        bech32_hrp = "tht";
 
         // vFixedSeeds = std::vector<SeedSpec6>(pnSeed6_main, pnSeed6_main + ARRAYLEN(pnSeed6_main));
 
@@ -374,6 +377,7 @@ public:
         consensus.BIP65Height = 0; // 0000039cf01242c7f921dcb4806a5994bc003b48c1973ae0c89b67809c2bb2ab
         consensus.BIP66Height = 0; // 0000002acdd29a14583540cb72e1c5cc83783560e38fa7081495d474fe1671f7
         consensus.DIP0001Height = 0;
+        consensus.nPQCHeight = 500000; // TODO: lock testnet H_185 activation height before testnet soak
         consensus.powLimit = uint256S("00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); // ~uint256(0) >> 20
         consensus.cuckooPowLimit = uint256S("00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.cuckooGraphSize = 24;
@@ -467,6 +471,7 @@ public:
 
         // Testnet Thought BIP44 coin type is '1' (All coin's testnet default)
         nExtCoinType = 1;
+        bech32_hrp = "ttht";
 
         // long living quorum params
         consensus.llmqs[Consensus::LLMQ_50_60] = llmq50_60;
@@ -537,6 +542,7 @@ public:
         consensus.BIP65Height = 1; // BIP65 activated immediately on devnet
         consensus.BIP66Height = 1; // BIP66 activated immediately on devnet
         consensus.DIP0001Height = 2; // DIP0001 activated immediately on devnet
+        consensus.nPQCHeight = 1; // PQC active from block 1 on devnet
         consensus.powLimit = uint256S("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); // ~uint256(0) >> 1
         consensus.cuckooPowLimit = uint256S("efffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.cuckooGraphSize = 24;
@@ -621,6 +627,7 @@ public:
 
         // Testnet Thought BIP44 coin type is '1' (All coin's testnet default)
         nExtCoinType = 1;
+        bech32_hrp = "dtht";
 
         // long living quorum params
         consensus.llmqs[Consensus::LLMQ_50_60] = llmq50_60;
@@ -693,6 +700,7 @@ public:
         consensus.BIP65Height = 1351; // BIP65 activated on regtest (Used in rpc activation tests)
         consensus.BIP66Height = 1251; // BIP66 activated on regtest (Used in rpc activation tests)
         consensus.DIP0001Height = 2000;
+        consensus.nPQCHeight = 150; // Allows pre-H_185 (<=149) and post-H_185 (>=150) regtest coverage
         consensus.powLimit = uint256S("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); // ~uint256(0) >> 1
         consensus.cuckooPowLimit = uint256S("efffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.cuckooGraphSize = 24;
@@ -791,6 +799,7 @@ public:
 
         // Regtest Thought BIP44 coin type is '1' (All coin's testnet default)
         nExtCoinType = 1;
+        bech32_hrp = "rtht";
 
         // long living quorum params
         consensus.llmqs[Consensus::LLMQ_10_60] = llmq10_60;

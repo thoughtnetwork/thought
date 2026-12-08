@@ -4685,6 +4685,8 @@ public:
             Process(script);
     }
 
+    void operator()(const CPQKeyID &pqKeyId) {}
+
     void operator()(const CNoDestination &none) {}
 };
 

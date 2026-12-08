@@ -95,6 +95,9 @@ static bool SignStep(const BaseSignatureCreator& creator, const CScript& scriptP
     case TX_MULTISIG:
         scriptSigRet << OP_0; // workaround CHECKMULTISIG bug
         return (SignN(vSolutions, creator, scriptPubKey, scriptSigRet));
+    case TX_PQ_PUBKEYHASH:
+        // Wired to PQC signing in WS-2.3
+        return false;
     }
     return false;
 }
@@ -222,6 +225,7 @@ static CScript CombineSignatures(const CScript& scriptPubKey, const BaseSignatur
         return PushAll(sigs2);
     case TX_PUBKEY:
     case TX_PUBKEYHASH:
+    case TX_PQ_PUBKEYHASH:
         // Signatures are bigger than placeholders or empty scripts:
         if (sigs1.empty() || sigs1[0].empty())
             return PushAll(sigs2);

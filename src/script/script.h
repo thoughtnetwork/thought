@@ -176,7 +176,8 @@ enum opcodetype
     OP_NOP7 = 0xb6,
     OP_NOP8 = 0xb7,
     OP_NOP9 = 0xb8,
-    OP_NOP10 = 0xb9,
+    OP_CHECKPQSIG = 0xb9,
+    OP_NOP10 = OP_CHECKPQSIG,
 
 
     // template matching params
@@ -623,6 +624,10 @@ public:
     bool IsPayToPublicKeyHash() const;
 
     bool IsPayToScriptHash() const;
+
+    /** Canonical 36-byte v0.18.5 P2PQH scriptPubKey: 0x01 <scheme_id> 0x20 <pk_hash[32]> OP_CHECKPQSIG */
+    bool IsPayToPQPubKeyHash() const;
+    bool IsPayToPQPubKeyHash(uint8_t& schemeId, std::vector<unsigned char>& pkHash) const;
 
     /** Used for obsolete pay-to-pubkey addresses indexing. */
     bool IsPayToPublicKey() const;
