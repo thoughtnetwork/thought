@@ -77,8 +77,9 @@ int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParam
     if (nOldTime < nNewTime)
         pblock->nTime = nNewTime;
 
-    // Updating time can change work required on testnet:
-    if (consensusParams.fPowAllowMinDifficultyBlocks)
+    // Updating time can change work required on testnet or post-Cuckoo-v2 (time-based decay):
+    if (consensusParams.fPowAllowMinDifficultyBlocks ||
+        (pindexPrev && pindexPrev->nHeight + 1 >= consensusParams.CuckooV2ForkBlockHeight))
         pblock->nBits = GetNextWorkRequired(pindexPrev, pblock, consensusParams);
 
     return nNewTime - nOldTime;

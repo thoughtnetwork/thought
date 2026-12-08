@@ -12,12 +12,12 @@
 namespace cuckoo {
 
 
-CContext::CContext(int32_t graphSize)
+CContext::CContext(int32_t graphSize, bool fStrictEdgeBound)
 {
     nedges = ((uint32_t)1 << (graphSize - 1));
     nnodes = 2 * nedges;
     edgemask = nedges - 1;
-    easiness = nnodes;
+    easiness = fStrictEdgeBound ? nedges : nnodes;
     cuckoo = new node_t[1 + nnodes];
 }
 
@@ -125,20 +125,24 @@ std::unique_ptr<CContext::solution_t> CContext::GetNextSolution()
     return nullptr;
 }
 
-bool solve(CBlockHeader &header, Consensus::Params const &params)
+bool solve(CBlockHeader &header, Consensus::Params const &params, int nHeight)
 {
-    CContext ctx(params.cuckooGraphSize);
+    const bool fV2 = (nHeight >= 0 && nHeight >= params.CuckooV2ForkBlockHeight);
+    const uint32_t graphSize = fV2 ? params.cuckooGraphSizeV2 : params.cuckooGraphSize;
+    CContext ctx(graphSize, fV2);
 
-    for (header.nNonce == 0; header.nNonce <= std::numeric_limits<uint32_t>::max(); header.nNonce += 1) {
+    for (header.nNonce = 0; ; header.nNonce += 1) {
         ctx.SetHeader(header);
 
-        // while (auto sol = ctx.GetNextSolution()) {
-        if (auto sol = ctx.GetNextSolution()) {
+        while (auto sol = ctx.GetNextSolution()) {
             assert(sol->size() == PROOFSIZE);
             std::memcpy(header.cuckooProof, sol->data(), sizeof(uint32_t) * PROOFSIZE);
-            if (CheckProofOfWork(header, header.GetHash(), header.nBits, params)) {
+            if (CheckProofOfWork(header, header.GetHash(), header.nBits, params, nHeight)) {
                 return true;
             }
+        }
+        if (header.nNonce == std::numeric_limits<uint32_t>::max()) {
+            break;
         }
     }
     return false;

@@ -25,11 +25,13 @@ enum verify_code
 /**
  * Verify a cuckoo proof given the proof nonces, keys, and graph size.
  * @param nonces Proof nonces.
- * @param buf Buffer of keys. Must be at least 64 bytes.
+ * @param buf Buffer of keys. Must be at least 32 bytes.
  * @param graphSize Cuckoo graph size.
+ * @param fStrictEdgeBound If true (Cuckoo v2), enforce nonce <= edgemask (< 2^(graphSize-1));
+ *                         if false (legacy Cuckoo v1), retain legacy nonce <= nnodes check.
  * @return Verification result.
  */
-verify_code verify(uint32_t nonces[PROOFSIZE], const unsigned char *buf, uint32_t graphSize);
+verify_code verify(uint32_t nonces[PROOFSIZE], const unsigned char *buf, uint32_t graphSize, bool fStrictEdgeBound = false);
 
 }
 

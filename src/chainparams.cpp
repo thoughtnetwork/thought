@@ -203,6 +203,12 @@ public:
         consensus.powLimit = uint256S("00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); // ~uint256(0) >> 20
         consensus.cuckooPowLimit = uint256S("00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.cuckooGraphSize = 24;
+        consensus.cuckooPowLimitV2 = uint256S("ffff000000000000000000000000000000000000000000000000000000000000");
+        consensus.cuckooGraphSizeV2 = 29;
+        consensus.nCuckooV2AsertHalfLife = 1200;
+        consensus.nCuckooV2DecayGracePeriod = 600;
+        consensus.nCuckooV2DecayHalfLife = 600;
+        consensus.nCuckooV2MaxFutureBlockTime = 600;
         consensus.nPowTargetTimespan = 1.618 * 24 * 60 * 60; // Thought: 1 day
         consensus.nPowTargetSpacing = 1.618 * 60; // Thought: 2.5 minutes
         consensus.fPowAllowMinDifficultyBlocks = false;
@@ -250,6 +256,7 @@ public:
 
         consensus.CuckooHardForkBlockHeight = 246500;
         consensus.CuckooRequiredBlockHeight = 248800;
+        consensus.CuckooV2ForkBlockHeight = std::numeric_limits<int>::max(); // TODO: lock final mainnet H_185 activation height before release
 
         // The best chain should have at least this much work.
         consensus.nMinimumChainWork = uint256S("0x0000000000000000000000000000000000000000000000000009f1533d74bdea"); // 2272402
@@ -381,6 +388,12 @@ public:
         consensus.powLimit = uint256S("00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); // ~uint256(0) >> 20
         consensus.cuckooPowLimit = uint256S("00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.cuckooGraphSize = 24;
+        consensus.cuckooPowLimitV2 = uint256S("ffff000000000000000000000000000000000000000000000000000000000000");
+        consensus.cuckooGraphSizeV2 = 29;
+        consensus.nCuckooV2AsertHalfLife = 1200;
+        consensus.nCuckooV2DecayGracePeriod = 600;
+        consensus.nCuckooV2DecayHalfLife = 600;
+        consensus.nCuckooV2MaxFutureBlockTime = 600;
         consensus.nPowTargetTimespan = 1.618 * 24 * 60 * 60; // Thought: 1 day
         consensus.nPowTargetSpacing = 1.618 * 60; // Thought: 2.5 minutes
         consensus.fPowAllowMinDifficultyBlocks = true;
@@ -428,6 +441,7 @@ public:
         // Block to hard fork to Cuckoo Cycle POW
         consensus.CuckooHardForkBlockHeight = 44;
         consensus.CuckooRequiredBlockHeight = 100;
+        consensus.CuckooV2ForkBlockHeight = 500000; // TODO: lock testnet H_185 activation height before testnet soak
 
 
         // The best chain should have at least this much work.
@@ -546,6 +560,12 @@ public:
         consensus.powLimit = uint256S("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); // ~uint256(0) >> 1
         consensus.cuckooPowLimit = uint256S("efffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.cuckooGraphSize = 24;
+        consensus.cuckooPowLimitV2 = uint256S("ffff000000000000000000000000000000000000000000000000000000000000");
+        consensus.cuckooGraphSizeV2 = 29;
+        consensus.nCuckooV2AsertHalfLife = 1200;
+        consensus.nCuckooV2DecayGracePeriod = 600;
+        consensus.nCuckooV2DecayHalfLife = 600;
+        consensus.nCuckooV2MaxFutureBlockTime = 600;
         consensus.nPowTargetTimespan = 24 * 60 * 60; // Thought: 1 day
         consensus.nPowTargetSpacing = 1.618 * 60; // Thought: 2.5 minutes
         consensus.fPowAllowMinDifficultyBlocks = false;
@@ -586,6 +606,7 @@ public:
 
         consensus.CuckooHardForkBlockHeight = 3000;
         consensus.CuckooRequiredBlockHeight = 3000;
+        consensus.CuckooV2ForkBlockHeight = 3000;
 
         // The best chain should have at least this much work.
         consensus.nMinimumChainWork = uint256S("0x000000000000000000000000000000000000000000000000000000000000000");
@@ -704,6 +725,12 @@ public:
         consensus.powLimit = uint256S("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); // ~uint256(0) >> 1
         consensus.cuckooPowLimit = uint256S("efffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.cuckooGraphSize = 24;
+        consensus.cuckooPowLimitV2 = uint256S("ffff000000000000000000000000000000000000000000000000000000000000");
+        consensus.cuckooGraphSizeV2 = 20; // fast Cuckoo v2 regtest graph size
+        consensus.nCuckooV2AsertHalfLife = 1200;
+        consensus.nCuckooV2DecayGracePeriod = 600;
+        consensus.nCuckooV2DecayHalfLife = 600;
+        consensus.nCuckooV2MaxFutureBlockTime = 600;
         consensus.nPowTargetTimespan = 24 * 60 * 60; // Thought: 1 day
         consensus.nPowTargetSpacing = 2.5 * 60; // Thought: 2.5 minutes
         consensus.fPowAllowMinDifficultyBlocks = true;
@@ -735,6 +762,7 @@ public:
         // Block to hard fork to Cuckoo Cycle POW
         consensus.CuckooHardForkBlockHeight = 2010;
         consensus.CuckooRequiredBlockHeight = 2010;
+        consensus.CuckooV2ForkBlockHeight = 2020;
 
         // The best chain should have at least this much work.
         consensus.nMinimumChainWork = uint256S("0x00");
@@ -818,6 +846,11 @@ public:
         consensus.nBudgetPaymentsStartBlock = nBudgetPaymentsStartBlock;
         consensus.nSuperblockStartBlock = nSuperblockStartBlock;
     }
+
+    void UpdateCuckooV2ForkHeight(int nHeight)
+    {
+        consensus.CuckooV2ForkBlockHeight = nHeight;
+    }
 };
 static CRegTestParams regTestParams;
 
@@ -849,6 +882,10 @@ void SelectParams(const std::string& network)
         devNetParams = (CDevNetParams*)new uint8_t[sizeof(CDevNetParams)];
         memset(devNetParams, 0, sizeof(CDevNetParams));
         new (devNetParams) CDevNetParams();
+    } else if (network == CBaseChainParams::REGTEST) {
+        if (IsArgSet("-cuckoov2height")) {
+            regTestParams.UpdateCuckooV2ForkHeight(static_cast<int>(GetArg("-cuckoov2height", 2020)));
+        }
     }
 
     SelectBaseParams(network);

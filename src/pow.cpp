@@ -435,11 +435,126 @@ unsigned int Midas(const CBlockIndex *pindexLast, const CBlockHeader *pblock, co
     return bnNew.GetCompact();
 }
 
-// GetNextWorkRequired - includes DGW and Midas
+// Exact integer exponential scaling: floor(refTarget * 2^(nExponentNum / nHalfLife)),
+// clamped to [1, bnPowLimit]. Uses the BCH aserti3-2d 16-bit fixed-point cubic polynomial
+// (max approximation error < 0.013%), with zero floating-point operations and overflow-safe
+// 256-bit arithmetic.
+static arith_uint256 ScaleTargetExp2(const arith_uint256& refTarget,
+                                     int64_t nExponentNum,
+                                     int64_t nHalfLife,
+                                     const arith_uint256& bnPowLimit)
+{
+    assert(nHalfLife > 0);
+    if (refTarget == 0) {
+        return arith_uint256(1);
+    }
+
+    // Clamp exponent numerator to prevent int64 overflow when scaling by RADIX (2^16).
+    // 100 years in seconds is ~3.15e9, well within +/- 1e11 and << INT64_MAX / 65536.
+    static const int64_t MAX_EXP_NUM = 100000000000LL;
+    if (nExponentNum > MAX_EXP_NUM) {
+        return bnPowLimit;
+    }
+    if (nExponentNum < -MAX_EXP_NUM) {
+        return arith_uint256(1);
+    }
+
+    static const int64_t RADIX = 65536LL; // 2^16
+    int64_t exponent = (nExponentNum * RADIX) / nHalfLife;
+
+    // Portable floor division by 65536 (equivalent to arithmetic right shift by 16)
+    int64_t shifts = (exponent >= 0) ? (exponent >> 16) : -(((-exponent) + (RADIX - 1)) >> 16);
+    uint64_t frac = static_cast<uint64_t>(exponent - (shifts * RADIX));
+    assert(frac < static_cast<uint64_t>(RADIX));
+
+    // Cubic polynomial approximation of 2^(frac / 65536) * 65536 in uint64_t (max sum < UINT64_MAX)
+    uint64_t factor = 65536ULL + ((
+        195766423245049ULL * frac +
+        971821376ULL * frac * frac +
+        5127ULL * frac * frac * frac +
+        (1ULL << 47)
+    ) >> 48);
+
+    // Ensure at least 17 bits of headroom before multiplying by factor (< 2^17) to avoid uint256 wrap
+    unsigned int refBits = refTarget.bits();
+    unsigned int preShift = (refBits > 239) ? (refBits - 239) : 0;
+    arith_uint256 nextTarget = refTarget >> preShift;
+    nextTarget *= factor;
+
+    int64_t totalShift = shifts - 16 + static_cast<int64_t>(preShift);
+    if (totalShift < 0) {
+        if (-totalShift >= 256) {
+            return arith_uint256(1);
+        }
+        nextTarget >>= static_cast<unsigned int>(-totalShift);
+    } else if (totalShift > 0) {
+        if (totalShift >= 256 || nextTarget > (bnPowLimit >> static_cast<unsigned int>(totalShift))) {
+            return bnPowLimit;
+        }
+        nextTarget <<= static_cast<unsigned int>(totalShift);
+    }
+
+    if (nextTarget == 0) {
+        nextTarget = 1;
+    }
+    if (nextTarget > bnPowLimit) {
+        nextTarget = bnPowLimit;
+    }
+    return nextTarget;
+}
+
+unsigned int GetNextWorkRequiredCuckooV2(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params)
+{
+    assert(pindexLast != nullptr);
+    const arith_uint256 bnPowLimitV2 = UintToArith256(params.cuckooPowLimitV2);
+    const int currentBlockHeight = pindexLast->nHeight + 1;
+
+    // Fork activation block hard-resets difficulty to cuckooPowLimitV2 (0x2100ffff, D=1.0).
+    if (currentBlockHeight <= params.CuckooV2ForkBlockHeight) {
+        return bnPowLimitV2.GetCompact();
+    }
+
+    if (params.fPowNoRetargeting) {
+        return bnPowLimitV2.GetCompact();
+    }
+
+    const CBlockIndex* pindexAnchor = pindexLast->GetAncestor(params.CuckooV2ForkBlockHeight);
+    assert(pindexAnchor != nullptr);
+
+    arith_uint256 refTarget;
+    refTarget.SetCompact(pindexAnchor->nBits);
+
+    int64_t nTimeDiff = pindexLast->GetBlockTime() - pindexAnchor->GetBlockTime();
+    int64_t nHeightDiff = static_cast<int64_t>(pindexLast->nHeight - pindexAnchor->nHeight);
+    int64_t nExponentNum = nTimeDiff - params.nPowTargetSpacing * nHeightDiff;
+
+    arith_uint256 bnTarget = ScaleTargetExp2(refTarget, nExponentNum, params.nCuckooV2AsertHalfLife, bnPowLimitV2);
+
+    // Live time-based difficulty decay prevents stalls after abrupt hashpower drops.
+    if (pblock != nullptr) {
+        int64_t nBlockTimeDiff = pblock->GetBlockTime() - pindexLast->GetBlockTime();
+        if (nBlockTimeDiff > params.nCuckooV2DecayGracePeriod) {
+            bnTarget = ScaleTargetExp2(bnTarget,
+                                       nBlockTimeDiff - params.nCuckooV2DecayGracePeriod,
+                                       params.nCuckooV2DecayHalfLife,
+                                       bnPowLimitV2);
+        }
+    }
+
+    return bnTarget.GetCompact();
+}
+
+// GetNextWorkRequired - includes Cuckoo v2 (ASERT + decay), DGW, Midas, and BTC
 unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params)
 {
+    int currentBlockHeight = pindexLast->nHeight + 1;
+
+    // Cuckoo v2 hard-reset + integer ASERT-2d + time-based decay
+    if (currentBlockHeight >= params.CuckooV2ForkBlockHeight) {
+        return GetNextWorkRequiredCuckooV2(pindexLast, pblock, params);
+    }
+
     // this is only active on devnets
-    int currentBlockHeight = pindexLast->nHeight+1;
     if (pindexLast->nHeight < params.nMinimumDifficultyBlocks) {
         unsigned int nProofOfWorkLimit = (currentBlockHeight >= params.CuckooHardForkBlockHeight)? UintToArith256(params.cuckooPowLimit).GetCompact() : UintToArith256(params.powLimit).GetCompact();
         return nProofOfWorkLimit;
@@ -506,87 +621,86 @@ bool CheckProofOfWork(const CBlockHeader& blockHeader, uint256 hash, unsigned in
 */
 
 
-// CheckProofOfWork SHA and Cuckoo
-bool CheckProofOfWork(const CBlockHeader& blockHeader, uint256 hash, unsigned int nBits, const Consensus::Params& params)
+// CheckProofOfWork SHA and Cuckoo (v1 & height-gated v2)
+bool CheckProofOfWork(const CBlockHeader& blockHeader, uint256 hash, unsigned int nBits, const Consensus::Params& params, int nHeight)
 {
     bool fNegative;
     bool fOverflow;
     arith_uint256 bnTarget;
 
-    bool retval = true;
-
     bnTarget.SetCompact(nBits, &fNegative, &fOverflow);
     LogPrint("pow", "CheckPOW Checking against target: %s\n", bnTarget.GetHex());
 
     // Check range
-    if (fNegative || bnTarget == 0 || fOverflow)
-    {
-        retval = false;
+    if (fNegative || bnTarget == 0 || fOverflow) {
+        return false;
     }
-        else
-    {
-        if (blockHeader.isCuckooPow())
-        {
-            if (bnTarget > UintToArith256(params.cuckooPowLimit)
-                || !CheckCuckooProofOfWork(blockHeader, params))
-            {
-                retval = false;
-            }
-            else
-            {
-                const uint32_t *proof = blockHeader.cuckooProof;
-                unsigned char cuckooHash[32];
 
-                CHash256().Write((const unsigned char*)proof, 42 * sizeof(uint32_t)).Finalize(cuckooHash);
+    if (blockHeader.isCuckooPow()) {
+        // Compute cycle proof hash (double SHA256 over the 42 little-endian uint32 nonces)
+        const uint32_t *proof = blockHeader.cuckooProof;
+        unsigned char cuckooHash[32];
+        CHash256().Write((const unsigned char*)proof, 42 * sizeof(uint32_t)).Finalize(cuckooHash);
 
-                std::vector<unsigned char> vec;
-                for (int i = 0; i < 32; i++)
-                {
-                    vec.push_back(cuckooHash[i]);
-                }
+        std::vector<unsigned char> vec(cuckooHash, cuckooHash + 32);
+        arith_uint256 cpow = UintToArith256((const uint256)vec);
+        LogPrint("pow", "Cuckoo Difficulty In: %s\n", cpow.GetHex());
 
-                vec.resize(32);
-                arith_uint256 cpow = UintToArith256((const uint256)vec);
-                LogPrint("pow", "Cuckoo Difficulty In: %s\n", cpow.GetHex());
+        if (cpow > bnTarget) {
+            LogPrintf("Cuckoo POW Hash over target.");
+            return false;
+        }
 
-                if (cpow > bnTarget)
-                {
-                    LogPrintf("Cuckoo POW Hash over target.");
-                    retval = false;
-                }
+        if (nHeight >= 0) {
+            if (nHeight >= params.CuckooV2ForkBlockHeight) {
+                // Strict Cuckoo v2 rules: cuckooPowLimitV2, cuckooGraphSizeV2, strict edgemask bound
+                return bnTarget <= UintToArith256(params.cuckooPowLimitV2) &&
+                       CheckCuckooProofOfWork(blockHeader, params.cuckooGraphSizeV2, true);
+            } else {
+                // Legacy Cuckoo v1 rules: cuckooPowLimit, cuckooGraphSize, legacy nnodes bound
+                return bnTarget <= UintToArith256(params.cuckooPowLimit) &&
+                       CheckCuckooProofOfWork(blockHeader, params.cuckooGraphSize, false);
             }
         }
-        else
-        {
-            // Check proof of work matches claimed amount
-            if (UintToArith256(blockHeader.GetHash()) > bnTarget
-                || bnTarget > UintToArith256(params.powLimit))
-            {
-                retval = false;
-            }
+
+        // Context-free check (nHeight < 0): accept valid v1 OR valid v2 Cuckoo proof.
+        // ContextualCheckBlockHeader enforces the exact height-gated version.
+        if (bnTarget <= UintToArith256(params.cuckooPowLimit) &&
+            CheckCuckooProofOfWork(blockHeader, params.cuckooGraphSize, false)) {
+            return true;
         }
+        if (bnTarget <= UintToArith256(params.cuckooPowLimitV2) &&
+            CheckCuckooProofOfWork(blockHeader, params.cuckooGraphSizeV2, true)) {
+            return true;
+        }
+        return false;
+    } else {
+        // Post-Cuckoo-v2 blocks must use Cuckoo PoW
+        if (nHeight >= params.CuckooV2ForkBlockHeight) {
+            return false;
+        }
+        // Check proof of work matches claimed amount
+        if (UintToArith256(blockHeader.GetHash()) > bnTarget ||
+            bnTarget > UintToArith256(params.powLimit)) {
+            return false;
+        }
+        return true;
     }
-    return retval;
 }
 
-bool CheckCuckooProofOfWork(const CBlockHeader& blockHeader, const Consensus::Params& params) {
-    // Serialize header and trim to 80 bytes
-    bool retval = false;
-
+bool CheckCuckooProofOfWork(const CBlockHeader& blockHeader, uint32_t graphSize, bool fStrictEdgeBound) {
     unsigned char hash[32];
     cuckoo::hash_blockheader(blockHeader, hash);
 
-    // Check for valid cuckoo cycle
-    auto vc = cuckoo::verify((unsigned int *)blockHeader.cuckooProof, hash, params.cuckooGraphSize);
-    if (cuckoo::POW_OK == vc)
-    {
-      LogPrint("pow", "Cuckoo cycle verified!\n");
-      retval = true;
+    auto vc = cuckoo::verify((unsigned int *)blockHeader.cuckooProof, hash, graphSize, fStrictEdgeBound);
+    if (cuckoo::POW_OK == vc) {
+        LogPrint("pow", "Cuckoo cycle verified (gs=%u, strict=%d)!\n", graphSize, (int)fStrictEdgeBound);
+        return true;
     }
-    else
-    {
-      LogPrint("pow", "Cuckoo cycle not verified, code %d\n", vc);
-    }
+    LogPrint("pow", "Cuckoo cycle not verified (gs=%u, strict=%d), code %d\n", graphSize, (int)fStrictEdgeBound, vc);
+    return false;
+}
 
-    return retval;
+bool CheckCuckooProofOfWork(const CBlockHeader& blockHeader, const Consensus::Params& params) {
+    return CheckCuckooProofOfWork(blockHeader, params.cuckooGraphSize, false);
 }

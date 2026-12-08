@@ -65,12 +65,17 @@ double GetDifficulty(const CBlockIndex* blockindex)
     double dDiff =
         (double)0x0000ffff / (double)(blockindex->nBits & 0x00ffffff);
 
-        int scale = 29;
-       // Scale the calculation for the much different cuckoo min difficulty.
-       if (chainActive.Height() >= Params().GetConsensus().CuckooHardForkBlockHeight)
-       {
-         scale = 32;
-       }
+    int scale = 29;
+    // Scale the calculation for the Cuckoo v1 (0x2000ffff) and Cuckoo v2 (0x2100ffff) min difficulties.
+    const Consensus::Params& consensusParams = Params().GetConsensus();
+    if (blockindex->nHeight >= consensusParams.CuckooV2ForkBlockHeight)
+    {
+        scale = 33;
+    }
+    else if (blockindex->nHeight >= consensusParams.CuckooHardForkBlockHeight)
+    {
+        scale = 32;
+    }
        while (nShift < scale)
        {
            dDiff *= 256.0;

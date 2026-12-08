@@ -5,23 +5,24 @@
 
 namespace cuckoo {
 
-verify_code verify(uint32_t nonces[PROOFSIZE], const unsigned char *buf, uint32_t graphSize)
+verify_code verify(uint32_t nonces[PROOFSIZE], const unsigned char *buf, uint32_t graphSize, bool fStrictEdgeBound)
 {
     uint32_t nnodes = ((uint32_t)1 << graphSize);
     uint32_t nedges = ((uint32_t)1 << (graphSize - 1));
-    uint32_t edgemask =  ((uint32_t)nedges - 1);
+    uint32_t edgemask = ((uint32_t)nedges - 1);
+    uint32_t maxnonce = fStrictEdgeBound ? edgemask : nnodes;
 
     siphash_keys keys;
     siphash_setkeys(&keys, buf);
     uint32_t uvs[2*PROOFSIZE];
     uint32_t xor0=0,xor1=0;
     for (uint32_t n = 0; n < PROOFSIZE; n++) {
-        if (nonces[n] > nnodes)
+        if (nonces[n] > maxnonce)
             return POW_TOO_BIG;
         if (n && nonces[n] <= nonces[n-1])
             return POW_TOO_SMALL;
-    xor0 ^= uvs[2 * n] = sipnode(&keys, nonces[n], 0, edgemask);
-    xor1 ^= uvs[2 * n + 1] = sipnode(&keys, nonces[n], 1, edgemask);
+        xor0 ^= uvs[2 * n] = sipnode(&keys, nonces[n], 0, edgemask);
+        xor1 ^= uvs[2 * n + 1] = sipnode(&keys, nonces[n], 1, edgemask);
     }
     if (xor0|xor1)              // matching endpoints imply zero xors
         return POW_NON_MATCHING;

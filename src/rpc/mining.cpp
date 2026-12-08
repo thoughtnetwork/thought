@@ -131,12 +131,12 @@ UniValue generateBlocks(boost::shared_ptr<CReserveScript> coinbaseScript, int nG
             IncrementExtraNonce(pblock, chainActive.Tip(), nExtraNonce);
         }
         if (pblock->isCuckooPow()) {
-            if (!cuckoo::solve(*pblock, Params().GetConsensus())) {
+            if (!cuckoo::solve(*pblock, Params().GetConsensus(), nHeight + 1)) {
                 throw JSONRPCError(RPC_INTERNAL_ERROR, "Couldn't find solution for cuckoo block");
             }
         }
 
-        while (nMaxTries > 0 && pblock->nNonce < nInnerLoopCount && !CheckProofOfWork(pblock->GetBlockHeader(), pblock->GetHash(), pblock->nBits, Params().GetConsensus())) {
+        while (nMaxTries > 0 && pblock->nNonce < nInnerLoopCount && !CheckProofOfWork(pblock->GetBlockHeader(), pblock->GetHash(), pblock->nBits, Params().GetConsensus(), nHeight + 1)) {
             ++pblock->nNonce;
             --nMaxTries;
         }
@@ -712,9 +712,13 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
     result.push_back(Pair("sizelimit", (int64_t)MaxBlockSize(fDIP0001ActiveAtTip)));
     result.push_back(Pair("curtime", pblock->GetBlockTime()));
     result.push_back(Pair("powchangeheight", consensusParams.CuckooHardForkBlockHeight));
+    const int nNextHeight = pindexPrev->nHeight + 1;
+    const bool fCuckooV2 = nNextHeight >= consensusParams.CuckooV2ForkBlockHeight;
     result.push_back(Pair("bits", strprintf("%08x", pblock->nBits)));
     result.push_back(Pair("previousbits", strprintf("%08x", pblocktemplate->nPrevBits)));
-    result.push_back(Pair("height", (int64_t)(pindexPrev->nHeight+1)));
+    result.push_back(Pair("height", (int64_t)nNextHeight));
+    result.push_back(Pair("cuckoo_version", fCuckooV2 ? 2 : 1));
+    result.push_back(Pair("graphsize", (int64_t)(fCuckooV2 ? consensusParams.cuckooGraphSizeV2 : consensusParams.cuckooGraphSize)));
 
     UniValue masternodeObj(UniValue::VARR);
     for (const auto& txout : pblocktemplate->voutMasternodePayments) {

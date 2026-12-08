@@ -21,7 +21,7 @@ public:
 
     static constexpr unsigned int MAXPATHLEN = 8192;
 
-    CContext(int32_t graphSize);
+    CContext(int32_t graphSize, bool fStrictEdgeBound = false);
     ~CContext();
 
     /// Set the block header to be solved.
@@ -53,7 +53,7 @@ private:
     std::unique_ptr<solution_t> solution(node_t *us, int nu, node_t *vs, int nv);
 };
 
-bool solve(CBlockHeader &header, Consensus::Params const &params);
+bool solve(CBlockHeader &header, Consensus::Params const &params, int nHeight = -1);
 
 };
 

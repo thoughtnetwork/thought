@@ -146,6 +146,12 @@ struct Params {
     uint256 powLimit;
     uint256 cuckooPowLimit;
     uint32_t cuckooGraphSize;
+    uint256 cuckooPowLimitV2;
+    uint32_t cuckooGraphSizeV2;
+    int64_t nCuckooV2AsertHalfLife;
+    int64_t nCuckooV2DecayGracePeriod;
+    int64_t nCuckooV2DecayHalfLife;
+    int64_t nCuckooV2MaxFutureBlockTime;
     bool fPowAllowMinDifficultyBlocks;
     bool fPowNoRetargeting;
     int64_t nPowTargetSpacing;
@@ -162,6 +168,7 @@ struct Params {
 
         int CuckooHardForkBlockHeight;
         int CuckooRequiredBlockHeight;
+        int CuckooV2ForkBlockHeight;
 
 
 

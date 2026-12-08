@@ -1,0 +1,217 @@
+// Copyright (c) 2026 Thought LLC
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or http://www.opensource.org/licenses/mit-license.php.
+
+#include "arith_uint256.h"
+#include "chain.h"
+#include "chainparams.h"
+#include "crypto/cuckoo/verify.h"
+#include "cuckoosolver.h"
+#include "pow.h"
+#include "primitives/block.h"
+#include "rpc/server.h"
+#include "test/test_thought.h"
+
+#include <boost/test/unit_test.hpp>
+#include <cmath>
+#include <vector>
+
+BOOST_FIXTURE_TEST_SUITE(cuckoo_v2_tests, BasicTestingSetup)
+
+BOOST_AUTO_TEST_CASE(pow_limit_v2_compact_and_difficulty)
+{
+    SelectParams(CBaseChainParams::MAIN);
+    const Consensus::Params& params = Params().GetConsensus();
+
+    const arith_uint256 bnPowLimitV2 = UintToArith256(params.cuckooPowLimitV2);
+    const uint32_t compact = bnPowLimitV2.GetCompact();
+    BOOST_CHECK_EQUAL(compact, 0x2100ffffU);
+
+    bool fNegative = true;
+    bool fOverflow = true;
+    arith_uint256 decoded;
+    decoded.SetCompact(compact, &fNegative, &fOverflow);
+    BOOST_CHECK(!fNegative);
+    BOOST_CHECK(!fOverflow);
+    BOOST_CHECK(decoded == bnPowLimitV2);
+
+    // GetBlockProof must be positive and non-overflowing at 0x2100ffff
+    CBlockIndex idx;
+    idx.nHeight = params.CuckooV2ForkBlockHeight;
+    idx.nBits = compact;
+    BOOST_CHECK(GetBlockProof(idx) == arith_uint256(1));
+
+    // GetDifficulty reports exact 1.0 at CuckooV2ForkBlockHeight for 0x2100ffff
+    BOOST_CHECK_CLOSE(GetDifficulty(&idx), 1.0, 1e-9);
+
+    // Pre-v2 Cuckoo v1 block at 0x2000ffff still reports 1.0
+    CBlockIndex idxV1;
+    idxV1.nHeight = params.CuckooHardForkBlockHeight;
+    idxV1.nBits = 0x2000ffffU;
+    BOOST_CHECK_CLOSE(GetDifficulty(&idxV1), 1.0, 1e-9);
+}
+
+BOOST_AUTO_TEST_CASE(verify_strict_edge_bound_vs_legacy)
+{
+    // Solve a small graph (gs=16, nedges=32768, edgemask=32767) with legacy easiness=nnodes
+    // until we get a valid legacy v1 cycle containing at least one nonce > edgemask.
+    const uint32_t gs = 16;
+    const uint32_t edgemask = (1U << (gs - 1)) - 1;
+    cuckoo::CContext ctx(gs, false);
+
+    CBlockHeader hdr;
+    hdr.nVersion = 0x40000000;
+    hdr.nTime = 1700000000;
+    hdr.nBits = 0x2100ffff;
+
+    bool foundLegacyOverBound = false;
+    for (uint32_t nonce = 0; nonce < 2000 && !foundLegacyOverBound; ++nonce) {
+        hdr.nNonce = nonce;
+        ctx.SetHeader(hdr);
+        while (auto sol = ctx.GetNextSolution()) {
+            unsigned char hash[32];
+            cuckoo::hash_blockheader(hdr, hash);
+            bool hasOver = false;
+            for (uint32_t e : *sol) {
+                if (e > edgemask) {
+                    hasOver = true;
+                    break;
+                }
+            }
+            if (hasOver) {
+                // Must pass legacy v1 verify, MUST fail strict v2 verify with POW_TOO_BIG
+                BOOST_CHECK_EQUAL(cuckoo::verify(sol->data(), hash, gs, false), cuckoo::POW_OK);
+                BOOST_CHECK_EQUAL(cuckoo::verify(sol->data(), hash, gs, true), cuckoo::POW_TOO_BIG);
+                foundLegacyOverBound = true;
+                break;
+            }
+        }
+    }
+    BOOST_CHECK(foundLegacyOverBound);
+}
+
+BOOST_AUTO_TEST_CASE(solve_and_height_gated_check_pow_v2)
+{
+    SelectParams(CBaseChainParams::REGTEST);
+    const Consensus::Params& params = Params().GetConsensus();
+    const int v2Height = params.CuckooV2ForkBlockHeight;
+    const uint32_t edgemask = (1U << (params.cuckooGraphSizeV2 - 1)) - 1;
+
+    CBlockHeader hdr;
+    hdr.nVersion = 0x40000000;
+    hdr.nTime = 1700000000;
+    hdr.nBits = UintToArith256(params.cuckooPowLimitV2).GetCompact();
+    hdr.nNonce = 0;
+
+    BOOST_REQUIRE(cuckoo::solve(hdr, params, v2Height));
+    for (int i = 0; i < 42; ++i) {
+        BOOST_CHECK_LE(hdr.cuckooProof[i], edgemask);
+        if (i > 0) {
+            BOOST_CHECK_GT(hdr.cuckooProof[i], hdr.cuckooProof[i - 1]);
+        }
+    }
+
+    // Valid at v2 height and context-free (-1), rejected at pre-v2 height (wrong graphSize=24)
+    BOOST_CHECK(CheckProofOfWork(hdr, hdr.GetHash(), hdr.nBits, params, v2Height));
+    BOOST_CHECK(CheckProofOfWork(hdr, hdr.GetHash(), hdr.nBits, params, -1));
+    BOOST_CHECK(!CheckProofOfWork(hdr, hdr.GetHash(), hdr.nBits, params, v2Height - 1));
+
+    // Non-Cuckoo (SHA) block header must be rejected at v2 height
+    CBlockHeader shaHdr;
+    shaHdr.nVersion = 4;
+    shaHdr.nTime = 1700000000;
+    shaHdr.nBits = UintToArith256(params.powLimit).GetCompact();
+    BOOST_CHECK(!CheckProofOfWork(shaHdr, shaHdr.GetHash(), shaHdr.nBits, params, v2Height));
+}
+
+BOOST_AUTO_TEST_CASE(asert_retarget_and_live_time_decay)
+{
+    SelectParams(CBaseChainParams::MAIN);
+    Consensus::Params params = Params().GetConsensus();
+    params.CuckooV2ForkBlockHeight = 1000;
+    params.fPowNoRetargeting = false;
+
+    const uint32_t powLimitBits = UintToArith256(params.cuckooPowLimitV2).GetCompact();
+    BOOST_REQUIRE_EQUAL(powLimitBits, 0x2100ffffU);
+
+    // Build a synthetic chain from height 999 (pre-fork, hard difficulty) through 1000+
+    std::vector<CBlockIndex> blocks(1020);
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        blocks[i].nHeight = static_cast<int>(i);
+        blocks[i].pprev = (i > 0) ? &blocks[i - 1] : nullptr;
+        blocks[i].BuildSkip();
+        blocks[i].nTime = 1700000000 + static_cast<uint32_t>(i * params.nPowTargetSpacing);
+        blocks[i].nBits = 0x1d00ffff; // very high pre-fork difficulty
+    }
+
+    // 1. Fork block (height 1000): hard-reset to 0x2100ffff regardless of pre-fork nBits
+    CBlockHeader cand;
+    cand.nTime = blocks[999].nTime + params.nPowTargetSpacing;
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(&blocks[999], &cand, params), powLimitBits);
+
+    // Anchor block at height 1000 gets 0x2100ffff
+    blocks[1000].nBits = powLimitBits;
+    const uint32_t anchorTime = blocks[1000].nTime;
+
+    // 2. Height 1001 (prev = anchor): on-schedule -> stays at 0x2100ffff
+    cand.nTime = anchorTime + params.nPowTargetSpacing;
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(&blocks[1000], &cand, params), powLimitBits);
+
+    // 3. Simulate fast mining: 10 half-lives ahead of schedule -> difficulty ~1024x harder
+    // Set height 1010 timestamp so (t_prev - t_anchor) - 97 * 10 = -10 * 1200 = -12000s
+    // That requires heightDiff = 130 blocks mined in 610 seconds (130 * 97 - 610 = 12000).
+    std::vector<CBlockIndex> fastChain(1140);
+    for (size_t i = 0; i < fastChain.size(); ++i) {
+        fastChain[i].nHeight = static_cast<int>(i);
+        fastChain[i].pprev = (i > 0) ? &fastChain[i - 1] : nullptr;
+        fastChain[i].BuildSkip();
+        fastChain[i].nTime = anchorTime;
+        fastChain[i].nBits = powLimitBits;
+    }
+    // At height 1130 (heightDiff = 130), set nTime = anchorTime + 610 -> exponent_num = -12000 (-10 half-lives)
+    fastChain[1130].nTime = anchorTime + 610;
+    cand.nTime = fastChain[1130].nTime + 97;
+    uint32_t hardBits = GetNextWorkRequired(&fastChain[1130], &cand, params);
+    arith_uint256 hardTarget;
+    hardTarget.SetCompact(hardBits);
+    arith_uint256 expectedHard = UintToArith256(params.cuckooPowLimitV2) >> 10; // exact 1/1024
+    BOOST_CHECK_EQUAL(hardBits, expectedHard.GetCompact());
+
+    // 4. Live time-based decay on stalled block at height 1131:
+    // At dt = 600s (exactly T_grace): ZERO decay
+    cand.nTime = fastChain[1130].nTime + params.nCuckooV2DecayGracePeriod;
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(&fastChain[1130], &cand, params), hardBits);
+
+    // At dt = 1200s (1 decay half-life past grace): target doubles (2x easier)
+    cand.nTime = fastChain[1130].nTime + params.nCuckooV2DecayGracePeriod + params.nCuckooV2DecayHalfLife;
+    uint32_t decayed1Bits = GetNextWorkRequired(&fastChain[1130], &cand, params);
+    arith_uint256 expectedDecayed1 = hardTarget << 1;
+    BOOST_CHECK_EQUAL(decayed1Bits, expectedDecayed1.GetCompact());
+
+    // At dt = 1800s (2 decay half-lives past grace): target quadruples (4x easier)
+    cand.nTime = fastChain[1130].nTime + params.nCuckooV2DecayGracePeriod + 2 * params.nCuckooV2DecayHalfLife;
+    uint32_t decayed2Bits = GetNextWorkRequired(&fastChain[1130], &cand, params);
+    arith_uint256 expectedDecayed2 = hardTarget << 2;
+    BOOST_CHECK_EQUAL(decayed2Bits, expectedDecayed2.GetCompact());
+
+    // At extreme stall (dt = 7200s = 11 decay half-lives past grace): clamps cleanly to powLimitV2 (0x2100ffff)
+    cand.nTime = fastChain[1130].nTime + 7200;
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(&fastChain[1130], &cand, params), powLimitBits);
+
+    // 5. Zero window poisoning: even if block 1131 was rescued at decayed nBits = 0x2100ffff,
+    // block 1132's base target is computed from (anchor, block 1131 time/height), NOT block 1131's nBits!
+    fastChain[1131].nTime = fastChain[1130].nTime + 7200;
+    fastChain[1131].nBits = powLimitBits; // decayed rescue block!
+    cand.nTime = fastChain[1131].nTime + 97; // normal next block
+    uint32_t nextBits = GetNextWorkRequired(&fastChain[1131], &cand, params);
+    // Block 1131 added +7200 - 97 = +7103s -> exponent = -12000 + 7103 = -4897s (~-4.08 half-lives -> D ~ 16.9, NOT 1.0!)
+    BOOST_CHECK(nextBits != powLimitBits);
+    CBlockIndex tmpIdx;
+    tmpIdx.nHeight = Params().GetConsensus().CuckooV2ForkBlockHeight;
+    tmpIdx.nBits = nextBits;
+    double dNext = GetDifficulty(&tmpIdx);
+    double expectedD = std::pow(2.0, 4897.0 / 1200.0); // ~16.92
+    BOOST_CHECK_CLOSE(dNext, expectedD, 0.2); // within 0.2% (compact rounding + cubic approx)
+}
+
+BOOST_AUTO_TEST_SUITE_END()

@@ -1891,7 +1891,9 @@ int32_t ComputeBlockVersion(const CBlockIndex* pindexPrev, const Consensus::Para
     LOCK(cs_main);
     int32_t nVersion = VERSIONBITS_TOP_BITS;
 
-    if (pindexPrev != NULL && ((pindexPrev->nHeight + 1) < params.CuckooHardForkBlockHeight)) {
+    if (pindexPrev != NULL &&
+        ((pindexPrev->nHeight + 1) < params.CuckooHardForkBlockHeight) &&
+        ((pindexPrev->nHeight + 1) < params.CuckooV2ForkBlockHeight)) {
       nVersion = VERSIONBITS_SHA_TOP_BITS;
     }
 
@@ -1935,7 +1937,9 @@ int32_t ComputeBlockVersion(const CBlockIndex* pindexPrev, const Consensus::Para
         }
     }
 
-    if (pindexPrev != NULL && ((pindexPrev->nHeight + 1) >= params.CuckooHardForkBlockHeight)) {
+    if (pindexPrev != NULL &&
+        (((pindexPrev->nHeight + 1) >= params.CuckooHardForkBlockHeight) ||
+         ((pindexPrev->nHeight + 1) >= params.CuckooV2ForkBlockHeight))) {
             nVersion |= CUCKOO_HARDFORK_VERSION_MASK;
     }
 
@@ -3452,9 +3456,12 @@ bool ContextualCheckBlockHeader(const CBlockHeader& block, CValidationState& sta
     if (block.GetBlockTime() <= pindexPrev->GetMedianTimePast())
         return state.Invalid(false, REJECT_INVALID, "time-too-old", strprintf("block's timestamp is too early %d %d", block.GetBlockTime(), pindexPrev->GetMedianTimePast()));
 
-    // Check timestamp
-    if (block.GetBlockTime() > nAdjustedTime + 2 * 60 * 60)
-        return state.Invalid(false, REJECT_INVALID, "time-too-new", strprintf("block timestamp too far in the future %d %d", block.GetBlockTime(), nAdjustedTime + 2 * 60 * 60));
+    // Check timestamp (tightened post-Cuckoo-v2 to prevent time-decay gaming)
+    const int64_t nMaxFutureTime = (nHeight >= consensusParams.CuckooV2ForkBlockHeight)
+        ? consensusParams.nCuckooV2MaxFutureBlockTime
+        : 2 * 60 * 60;
+    if (block.GetBlockTime() > nAdjustedTime + nMaxFutureTime)
+        return state.Invalid(false, REJECT_INVALID, "time-too-new", strprintf("block timestamp too far in the future %d %d", block.GetBlockTime(), nAdjustedTime + nMaxFutureTime));
 
     // check for version 2, 3 and 4 upgrades
     if((block.nVersion < 2 && nHeight >= consensusParams.BIP34Height) ||
@@ -3566,11 +3573,16 @@ static bool AcceptBlockHeader(const CBlockHeader& block, CValidationState& state
         if (!ContextualCheckBlockHeader(block, state, chainparams.GetConsensus(), pindexPrev, GetAdjustedTime()))
             return error("%s: Consensus::ContextualCheckBlockHeader: %s, %s", __func__, hash.ToString(), FormatStateMessage(state));
 
-        // Make sure we're using the right POW
+        // Make sure we're using the right POW and height-gated Cuckoo v1 vs v2 rules
         int currentBlockHeight = pindexPrev->nHeight+1;
-        if (currentBlockHeight > chainparams.GetConsensus().CuckooRequiredBlockHeight && !block.isCuckooPow())
+        if ((currentBlockHeight > chainparams.GetConsensus().CuckooRequiredBlockHeight ||
+             currentBlockHeight >= chainparams.GetConsensus().CuckooV2ForkBlockHeight) && !block.isCuckooPow())
         {
             return state.DoS(100, false, REJECT_INVALID, "bad-pow", false, strprintf("%s : bad pow algorithm", __func__));
+        }
+        if (!CheckProofOfWork(block, hash, block.nBits, chainparams.GetConsensus(), currentBlockHeight))
+        {
+            return state.DoS(100, false, REJECT_INVALID, "high-hash", false, strprintf("%s : proof of work failed for height %d", __func__, currentBlockHeight));
         }
     }
 
