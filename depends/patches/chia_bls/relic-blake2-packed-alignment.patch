@@ -1,0 +1,43 @@
+Drop the contradictory over-alignment on relic's packed blake2 states.
+
+blake2s_state and blake2b_state are declared ALIGNME(64) -- that is,
+__attribute__((aligned(64))) -- inside a #pragma pack(push, 1) region. The two
+requests contradict each other: packing says "no padding, size is the sum of the
+members", and the attribute says "every object must start on a 64-byte boundary".
+
+blake2sp_state and blake2bp_state then declare arrays of those structs
+(blake2s_state S[8][1]). An array needs stride == sizeof(element), but the
+element's required alignment is larger than its size, so the second element
+cannot be aligned. GCC used to accept this silently; GCC 12 and later reject it:
+
+  error: size of array element is not a multiple of its alignment
+
+Removing the attribute is the correct resolution rather than a workaround. It
+changes no struct layout and no size -- the pack(1) already fixed both -- it only
+stops demanding an alignment the type could never satisfy in an array. These are
+the portable reference implementations (blake2s-ref.c, blake2b-ref.c), which do
+byte-wise loads and require no alignment for correctness; only the SIMD variants
+would care, and relic does not build them here.
+
+Upstream relic removed the same attribute for the same reason.
+
+--- a/contrib/relic/src/md/blake2.h
++++ b/contrib/relic/src/md/blake2.h
+@@ -61,7 +61,7 @@
+     uint8_t  personal[BLAKE2S_PERSONALBYTES];  // 32
+   } blake2s_param;
+
+-  ALIGNME( 64 ) typedef struct __blake2s_state
++  typedef struct __blake2s_state
+   {
+     uint32_t h[8];
+     uint32_t t[2];
+@@ -86,7 +86,7 @@
+     uint8_t  personal[BLAKE2B_PERSONALBYTES];  // 64
+   } blake2b_param;
+
+-  ALIGNME( 64 ) typedef struct __blake2b_state
++  typedef struct __blake2b_state
+   {
+     uint64_t h[8];
+     uint64_t t[2];

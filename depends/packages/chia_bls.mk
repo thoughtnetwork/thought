@@ -6,7 +6,7 @@ $(package)_file_name=$($(package)_version).tar.gz
 $(package)_sha256_hash=b3ec74a77a7b6795f84b05e051a0824ef8d9e05b04b2993f01040f35689aa87c
 $(package)_dependencies=gmp
 #$(package)_patches=...TODO (when we switch back to https://github.com/Chia-Network/bls-signatures)
-$(package)_patches=rename-bn_init-to-bn_make.patch
+$(package)_patches=rename-bn_init-to-bn_make.patch relic-blake2-packed-alignment.patch no-test-and-bench-binaries.patch
 
 define $(package)_preprocess_cmds
   for i in $($(package)_patches); do patch -N -p1 < $($(package)_patch_dir)/$$$$i; done

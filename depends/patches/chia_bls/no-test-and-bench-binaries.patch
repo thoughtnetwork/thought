@@ -1,0 +1,39 @@
+Do not build chiabls' own test and bench binaries.
+
+We consume libchiabls.a. The two executables next to it, runtest and runbench, are
+upstream's own test harness and are not installed or used by the node.
+
+runtest no longer compiles against a current glibc. It includes a 2018 vintage of
+Catch, which does:
+
+  constexpr static std::size_t sigStackSize = 32768 >= MINSIGSTKSZ ? 32768 : MINSIGSTKSZ;
+
+Since glibc 2.34, MINSIGSTKSZ expands to a sysconf(_SC_MINSIGSTKSZ) call rather than
+a compile-time constant, so it cannot appear in a constexpr initialiser:
+
+  error: call to non-'constexpr' function 'long int sysconf(int)'
+
+That is a defect in a vendored copy of a test framework, not in the library, and
+the library itself builds clean. Upgrading Catch inside a pinned 2018 dependency
+to fix a harness we never run would be a far larger change than removing it.
+
+The .mk already passes -DTEST=OFF -DBENCH=OFF, but those switches are relic's;
+chiabls' own CMakeLists adds these targets unconditionally.
+
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -63,14 +63,3 @@
+ file(GLOB includes "${CMAKE_CURRENT_SOURCE_DIR}/*.hpp")
+ install(FILES ${includes} DESTINATION include/chiabls)
+ install(FILES ${C_LIB} DESTINATION lib)
+-
+-add_executable(runtest test.cpp)
+-add_executable(runbench test-bench.cpp)
+-
+-if (SODIUM_FOUND)
+-  target_link_libraries(runtest chiablstmp relic_s sodium)
+-  target_link_libraries(runbench chiablstmp relic_s sodium)
+-else()
+-  target_link_libraries(runtest chiablstmp relic_s)
+-  target_link_libraries(runbench chiablstmp relic_s)
+-endif()
