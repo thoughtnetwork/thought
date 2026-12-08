@@ -116,6 +116,7 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "importpqseed", 2, "rescan" },
     { "gettxout", 1, "n" },
     { "gettxout", 2, "include_mempool" },
+    { "exportpqsnapshot", 0, "include_entries" },
     { "gettxoutproof", 0, "txids" },
     { "lockunspent", 0, "unlock" },
     { "lockunspent", 1, "transactions" },

@@ -5,11 +5,13 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "amount.h"
+#include "base58.h"
 #include "chain.h"
 #include "chainparams.h"
 #include "checkpoints.h"
 #include "coins.h"
 #include "consensus/validation.h"
+#include "crypto/pqc/pqc.h"
 #include "instantx.h"
 #include "validation.h"
 #include "policy/policy.h"
@@ -32,6 +34,8 @@
 
 #include <boost/thread/thread.hpp> // boost::thread::interrupt
 
+#include <fstream>
+#include <map>
 #include <mutex>
 #include <condition_variable>
 
@@ -1090,6 +1094,201 @@ UniValue gettxoutsetinfo(const JSONRPCRequest& request)
     return ret;
 }
 
+UniValue exportpqsnapshot(const JSONRPCRequest& request)
+{
+    if (request.fHelp || request.params.size() > 2)
+        throw std::runtime_error(
+            "exportpqsnapshot ( include_entries \"output_path\" )\n"
+            "\nScans the current UTXO set and exports a deterministic P2PQH migration snapshot\n"
+            "with canonical 42-byte leaves and an RFC 9162 SHA-256 Merkle root aligned with Nuance.\n"
+            "\nArguments:\n"
+            "1. include_entries  (boolean, optional, default=false) Include full sorted entries array in RPC response.\n"
+            "2. \"output_path\"    (string, optional) Write full snapshot JSON (including entries) atomically to file.\n"
+            "\nResult:\n"
+            "{\n"
+            "  \"format_version\": 1,\n"
+            "  \"network\": \"main\",\n"
+            "  \"height\": n,\n"
+            "  \"bestblock\": \"hex\",\n"
+            "  \"block_time\": t,\n"
+            "  \"mediantime\": t,\n"
+            "  \"p2pqh_accounts\": n,\n"
+            "  \"p2pqh_utxos\": n,\n"
+            "  \"p2pqh_amount_sats\": n,\n"
+            "  \"p2pqh_amount\": x.xxx,\n"
+            "  \"slh_dsa_amount_sats\": n,\n"
+            "  \"ml_dsa_amount_sats\": n,\n"
+            "  \"legacy_utxos\": n,\n"
+            "  \"legacy_amount_sats\": n,\n"
+            "  \"legacy_amount\": x.xxx,\n"
+            "  \"rfc9162_sha256_root\": \"hex\",\n"
+            "  \"output_path\": \"path\",       (optional, when written to disk)\n"
+            "  \"entries\": [ ... ]            (optional, when include_entries=true)\n"
+            "}\n"
+            "\nExamples:\n"
+            + HelpExampleCli("exportpqsnapshot", "true")
+            + HelpExampleCli("exportpqsnapshot", "false \"/tmp/snapshot.json\"")
+        );
+
+    bool fIncludeEntries = false;
+    if (request.params.size() >= 1 && !request.params[0].isNull()) {
+        fIncludeEntries = request.params[0].get_bool();
+    }
+    std::string strOutputPath;
+    if (request.params.size() >= 2 && !request.params[1].isNull()) {
+        strOutputPath = request.params[1].get_str();
+    }
+
+    FlushStateToDisk();
+
+    std::unique_ptr<CCoinsViewCursor> pcursor(pcoinsdbview->Cursor());
+    if (!pcursor) {
+        throw JSONRPCError(RPC_INTERNAL_ERROR, "Unable to open UTXO database cursor");
+    }
+
+    uint256 hashBlock = pcursor->GetBestBlock();
+    int nHeight = 0;
+    int64_t nBlockTime = 0;
+    int64_t nMedianTimePast = 0;
+    {
+        LOCK(cs_main);
+        BlockMap::const_iterator mi = mapBlockIndex.find(hashBlock);
+        if (mi == mapBlockIndex.end() || mi->second == nullptr) {
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "Snapshot best block not found in block index");
+        }
+        nHeight = mi->second->nHeight;
+        nBlockTime = mi->second->GetBlockTime();
+        nMedianTimePast = mi->second->GetMedianTimePast();
+    }
+
+    // Aggregate unspent P2PQH UTXOs strictly sorted lexicographically by (scheme_id, pk_hash[32])
+    typedef std::pair<uint8_t, std::vector<unsigned char> > PQAccountKey;
+    std::map<PQAccountKey, CAmount> mapPQBalances;
+    std::map<PQAccountKey, uint64_t> mapPQUtxoCounts;
+
+    uint64_t nPQUtxos = 0;
+    uint64_t nLegacyUtxos = 0;
+    CAmount nPQTotal = 0;
+    CAmount nSlhTotal = 0;
+    CAmount nMlTotal = 0;
+    CAmount nLegacyTotal = 0;
+
+    while (pcursor->Valid()) {
+        boost::this_thread::interruption_point();
+        COutPoint key;
+        Coin coin;
+        if (!pcursor->GetKey(key) || !pcursor->GetValue(coin)) {
+            throw JSONRPCError(RPC_INTERNAL_ERROR, "Unable to read UTXO entry");
+        }
+        const CTxOut& out = coin.out;
+        if (out.nValue > 0 && !out.scriptPubKey.IsUnspendable()) {
+            uint8_t schemeId = 0;
+            std::vector<unsigned char> pkHash;
+            if (out.scriptPubKey.IsPayToPQPubKeyHash(schemeId, pkHash) && pkHash.size() == pqc::P2PQH_HASH_LEN) {
+                PQAccountKey acct(schemeId, pkHash);
+                mapPQBalances[acct] += out.nValue;
+                mapPQUtxoCounts[acct] += 1;
+                nPQUtxos++;
+                nPQTotal += out.nValue;
+                if (schemeId == pqc::SCHEME_SLH_DSA_SHA2_128S) {
+                    nSlhTotal += out.nValue;
+                } else if (schemeId == pqc::SCHEME_ML_DSA_65) {
+                    nMlTotal += out.nValue;
+                }
+            } else {
+                nLegacyUtxos++;
+                nLegacyTotal += out.nValue;
+            }
+        }
+        pcursor->Next();
+    }
+
+    // Build canonical 42-byte leaves (PQC_SPEC.md §5.1) and optional entries JSON
+    std::vector<std::vector<unsigned char> > vLeaves;
+    vLeaves.reserve(mapPQBalances.size());
+
+    const bool fBuildEntries = fIncludeEntries || !strOutputPath.empty();
+    UniValue entries(UniValue::VARR);
+
+    for (const auto& kv : mapPQBalances) {
+        const uint8_t schemeId = kv.first.first;
+        const std::vector<unsigned char>& pkHash = kv.first.second;
+        const uint64_t amountSats = static_cast<uint64_t>(kv.second);
+        const uint8_t provenanceTier = 0x00;
+
+        std::vector<unsigned char> leaf(42);
+        leaf[0] = schemeId;
+        std::memcpy(&leaf[1], pkHash.data(), 32);
+        for (int b = 0; b < 8; ++b) {
+            leaf[33 + b] = static_cast<unsigned char>((amountSats >> (56 - 8 * b)) & 0xff);
+        }
+        leaf[41] = provenanceTier;
+        vLeaves.push_back(leaf);
+
+        if (fBuildEntries) {
+            CPQKeyID pqID(schemeId, uint256(pkHash));
+            UniValue item(UniValue::VOBJ);
+            item.push_back(Pair("address", CThoughtAddress(pqID).ToString()));
+            item.push_back(Pair("scheme_id", (int)schemeId));
+            item.push_back(Pair("scheme", pqc::SchemeName(schemeId)));
+            item.push_back(Pair("pk_hash", HexStr(pkHash.begin(), pkHash.end())));
+            item.push_back(Pair("amount_sats", (int64_t)amountSats));
+            item.push_back(Pair("provenance_tier", (int)provenanceTier));
+            item.push_back(Pair("utxo_count", (int64_t)mapPQUtxoCounts[kv.first]));
+            item.push_back(Pair("leaf_hex", HexStr(leaf.begin(), leaf.end())));
+            entries.push_back(item);
+        }
+    }
+
+    unsigned char root[32];
+    pqc::ComputeRFC9162MerkleRoot(vLeaves, root);
+
+    UniValue ret(UniValue::VOBJ);
+    ret.push_back(Pair("format_version", 1));
+    ret.push_back(Pair("network", Params().NetworkIDString()));
+    ret.push_back(Pair("height", (int64_t)nHeight));
+    ret.push_back(Pair("bestblock", hashBlock.GetHex()));
+    ret.push_back(Pair("block_time", nBlockTime));
+    ret.push_back(Pair("mediantime", nMedianTimePast));
+    ret.push_back(Pair("p2pqh_accounts", (int64_t)mapPQBalances.size()));
+    ret.push_back(Pair("p2pqh_utxos", (int64_t)nPQUtxos));
+    ret.push_back(Pair("p2pqh_amount_sats", (int64_t)nPQTotal));
+    ret.push_back(Pair("p2pqh_amount", ValueFromAmount(nPQTotal)));
+    ret.push_back(Pair("slh_dsa_amount_sats", (int64_t)nSlhTotal));
+    ret.push_back(Pair("ml_dsa_amount_sats", (int64_t)nMlTotal));
+    ret.push_back(Pair("legacy_utxos", (int64_t)nLegacyUtxos));
+    ret.push_back(Pair("legacy_amount_sats", (int64_t)nLegacyTotal));
+    ret.push_back(Pair("legacy_amount", ValueFromAmount(nLegacyTotal)));
+    ret.push_back(Pair("rfc9162_sha256_root", HexStr(root, root + 32)));
+
+    if (!strOutputPath.empty()) {
+        UniValue fileObj = ret;
+        fileObj.push_back(Pair("entries", entries));
+        std::string tmpPath = strOutputPath + ".tmp";
+        std::ofstream ofs(tmpPath.c_str(), std::ios::out | std::ios::trunc | std::ios::binary);
+        if (!ofs.is_open()) {
+            throw JSONRPCError(RPC_INTERNAL_ERROR, strprintf("Unable to open snapshot output file: %s", tmpPath));
+        }
+        ofs << fileObj.write(2) << "\n";
+        ofs.flush();
+        if (!ofs.good()) {
+            ofs.close();
+            throw JSONRPCError(RPC_INTERNAL_ERROR, strprintf("Failed writing snapshot output file: %s", tmpPath));
+        }
+        ofs.close();
+        if (std::rename(tmpPath.c_str(), strOutputPath.c_str()) != 0) {
+            throw JSONRPCError(RPC_INTERNAL_ERROR, strprintf("Failed finalizing snapshot output file: %s", strOutputPath));
+        }
+        ret.push_back(Pair("output_path", strOutputPath));
+    }
+
+    if (fIncludeEntries) {
+        ret.push_back(Pair("entries", entries));
+    }
+
+    return ret;
+}
+
 UniValue gettxout(const JSONRPCRequest& request)
 {
     if (request.fHelp || request.params.size() < 2 || request.params.size() > 3)
@@ -1664,6 +1863,7 @@ static const CRPCCommand commands[] =
     { "blockchain",         "getrawmempool",          &getrawmempool,          true,  {"verbose"} },
     { "blockchain",         "gettxout",               &gettxout,               true,  {"txid","n","include_mempool"} },
     { "blockchain",         "gettxoutsetinfo",        &gettxoutsetinfo,        true,  {} },
+    { "blockchain",         "exportpqsnapshot",       &exportpqsnapshot,       true,  {"include_entries","output_path"} },
     { "blockchain",         "pruneblockchain",        &pruneblockchain,        true,  {"height"} },
     { "blockchain",         "verifychain",            &verifychain,            true,  {"checklevel","nblocks"} },
 
