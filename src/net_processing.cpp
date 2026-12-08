@@ -1380,6 +1380,9 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
     if (fDIP0003Active) {
         nMinPeerProtoVersion = MIN_PEER_PROTO_VERSION_DIP3;
     }
+    if (nHeight >= chainparams.GetConsensus().CuckooV2ForkBlockHeight) {
+        nMinPeerProtoVersion = MIN_PEER_PROTO_VERSION_185;
+    }
     // END TEMPORARY CODE
 
     if (!(pfrom->GetLocalServices() & NODE_BLOOM) &&
