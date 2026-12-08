@@ -119,3 +119,104 @@ bool CBasicKeyStore::GetHDChain(CHDChain& hdChainRet) const
     hdChainRet = hdChain;
     return !hdChain.IsNull();
 }
+
+bool CBasicKeyStore::SetPQMasterSeed(const CPQMasterSeed& seed)
+{
+    LOCK(cs_KeyStore);
+    if (seed.IsCrypted())
+        return false;
+    pqMasterSeed = seed;
+    return true;
+}
+
+bool CBasicKeyStore::GetPQMasterSeed(CPQMasterSeed& seedOut) const
+{
+    LOCK(cs_KeyStore);
+    seedOut = pqMasterSeed;
+    return !pqMasterSeed.IsNull();
+}
+
+bool CBasicKeyStore::AddPQKeyMeta(const CPQKeyID& id, const CPQKeyMeta& meta)
+{
+    CPQKeyID computed;
+    if (!id.IsValid() || !meta.GetPQKeyID(computed) || computed != id)
+        return false;
+    LOCK(cs_KeyStore);
+    mapPQKeys[id] = meta;
+    return true;
+}
+
+bool CBasicKeyStore::HavePQKey(const CPQKeyID& id) const
+{
+    LOCK(cs_KeyStore);
+    return mapPQKeys.count(id) > 0;
+}
+
+bool CBasicKeyStore::GetPQKeyMeta(const CPQKeyID& id, CPQKeyMeta& metaOut) const
+{
+    LOCK(cs_KeyStore);
+    PQKeyMetaMap::const_iterator mi = mapPQKeys.find(id);
+    if (mi == mapPQKeys.end())
+        return false;
+    metaOut = mi->second;
+    return true;
+}
+
+bool CBasicKeyStore::GetPQPubKey(const CPQKeyID& id, std::vector<unsigned char>& pkOut) const
+{
+    LOCK(cs_KeyStore);
+    PQKeyMetaMap::const_iterator mi = mapPQKeys.find(id);
+    if (mi == mapPQKeys.end())
+        return false;
+    pkOut = mi->second.vchPubKey;
+    return true;
+}
+
+bool CBasicKeyStore::SignPQWithSeed(const CPQMasterSeed& plainSeed, const CPQKeyMeta& meta, const uint256& sighash, std::vector<unsigned char>& sigOut) const
+{
+    if (plainSeed.IsNull() || plainSeed.IsCrypted() || plainSeed.vchSeed.size() != pqc::MASTER_SEED_LEN)
+        return false;
+    if (!pqc::IsValidScheme(meta.nScheme))
+        return false;
+
+    size_t keySeedLen = pqc::SeedSize(meta.nScheme);
+    std::vector<unsigned char> keySeed(keySeedLen);
+    if (!pqc::DeriveKeySeed(&plainSeed.vchSeed[0], plainSeed.vchSeed.size(),
+                            meta.nScheme, meta.nAccount, meta.nChange, meta.nIndex,
+                            &keySeed[0], keySeed.size())) {
+        memory_cleanse(&keySeed[0], keySeed.size());
+        return false;
+    }
+
+    std::vector<unsigned char> pk, sk;
+    bool ok = pqc::KeypairFromSeed(meta.nScheme, &keySeed[0], keySeed.size(), pk, sk);
+    memory_cleanse(&keySeed[0], keySeed.size());
+    if (!ok) {
+        if (!sk.empty()) memory_cleanse(&sk[0], sk.size());
+        return false;
+    }
+
+    if (pk != meta.vchPubKey) {
+        memory_cleanse(&sk[0], sk.size());
+        return false;
+    }
+
+    ok = pqc::Sign(meta.nScheme, &sk[0], sk.size(), sighash.begin(), 32, sigOut);
+    memory_cleanse(&sk[0], sk.size());
+    return ok;
+}
+
+bool CBasicKeyStore::SignPQ(const CPQKeyID& id, const uint256& sighash, std::vector<unsigned char>& sigOut) const
+{
+    CPQMasterSeed seedCopy;
+    CPQKeyMeta meta;
+    {
+        LOCK(cs_KeyStore);
+        PQKeyMetaMap::const_iterator mi = mapPQKeys.find(id);
+        if (mi == mapPQKeys.end() || pqMasterSeed.IsNull() || pqMasterSeed.IsCrypted())
+            return false;
+        seedCopy = pqMasterSeed;
+        meta = mi->second;
+    }
+    return SignPQWithSeed(seedCopy, meta, sighash, sigOut);
+}

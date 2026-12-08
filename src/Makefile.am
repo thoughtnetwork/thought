@@ -169,6 +169,7 @@ THOUGHT_CORE_H = \
   policy/fees.h \
   policy/policy.h \
   pow.h \
+  pqchain.h \
   protocol.h \
   random.h \
   reverselock.h \

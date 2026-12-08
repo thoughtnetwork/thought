@@ -801,9 +801,11 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
             pwalletdbEncryption->WriteMasterKey(nMasterKeyMaxID, kMasterKey);
         }
 
-        // must get current HD chain before EncryptKeys
+        // must get current HD chain and PQ seed before EncryptKeys
         CHDChain hdChainCurrent;
         GetHDChain(hdChainCurrent);
+        CPQMasterSeed pqSeedCurrent;
+        GetPQMasterSeed(pqSeedCurrent);
 
         if (!EncryptKeys(vMasterKey))
         {
@@ -832,6 +834,16 @@ bool CWallet::EncryptWallet(const SecureString& strWalletPassphrase)
             assert(hdChainCurrent.GetSeedHash() != hdChainCrypted.GetSeedHash());
 
             assert(SetCryptedHDChain(hdChainCrypted, false));
+        }
+
+        if (!pqSeedCurrent.IsNull()) {
+            assert(EncryptPQMasterSeed(vMasterKey));
+
+            CPQMasterSeed pqSeedCrypted;
+            assert(GetPQMasterSeed(pqSeedCrypted));
+            assert(pqSeedCurrent.id == pqSeedCrypted.id);
+            assert(pqSeedCurrent.GetSeedHash() != pqSeedCrypted.GetSeedHash());
+            assert(SetCryptedPQMasterSeed(pqSeedCrypted, false));
         }
 
         // Encryption was introduced in version 0.4.0
@@ -3423,6 +3435,11 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletT
         }
         nValue += recipient.nAmount;
 
+        if (recipient.scriptPubKey.IsPayToPQPubKeyHash() && chainActive.Height() + 1 < Params().GetConsensus().nPQCHeight)
+        {
+            strFailReason = _("PQC (P2PQH) outputs are not active yet (bad-txns-pqc-not-active)");
+            return false;
+        }
         if (recipient.fSubtractFeeFromAmount)
             nSubtractFeeFromAmount++;
     }
@@ -3811,8 +3828,13 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletT
             {
                 const CScript& scriptPubKey = txdsin.prevPubKey;
                 CScript& scriptSigRes = txNew.vin[nIn].scriptSig;
+                CAmount spentAmount = 0;
+                std::map<uint256, CWalletTx>::const_iterator mi = mapWallet.find(txNew.vin[nIn].prevout.hash);
+                if (mi != mapWallet.end() && txNew.vin[nIn].prevout.n < mi->second.tx->vout.size()) {
+                    spentAmount = mi->second.tx->vout[txNew.vin[nIn].prevout.n].nValue;
+                }
 
-                if (!ProduceSignature(TransactionSignatureCreator(this, &txNewConst, nIn, SIGHASH_ALL), scriptPubKey, scriptSigRes))
+                if (!ProduceSignature(TransactionSignatureCreator(this, &txNewConst, nIn, spentAmount, SIGHASH_ALL), scriptPubKey, scriptSigRes))
                 {
                     strFailReason = _("Signing transaction failed");
                     return false;
@@ -5437,4 +5459,274 @@ int CMerkleTx::GetBlocksToMaturity() const
 bool CMerkleTx::AcceptToMemoryPool(const CAmount& nAbsurdFee, CValidationState& state)
 {
     return ::AcceptToMemoryPool(mempool, state, tx, true, NULL, false, nAbsurdFee);
+}
+
+bool CWallet::SetPQMasterSeed(const CPQMasterSeed& seed, bool memonly)
+{
+    LOCK(cs_wallet);
+    if (!CCryptoKeyStore::SetPQMasterSeed(seed))
+        return false;
+    if (!memonly && fFileBacked) {
+        if (!CWalletDB(strWalletFile).WritePQMasterSeed(seed))
+            throw std::runtime_error(std::string(__func__) + ": writing pqseed failed");
+    }
+    return true;
+}
+
+bool CWallet::SetCryptedPQMasterSeed(const CPQMasterSeed& seed, bool memonly)
+{
+    LOCK(cs_wallet);
+    if (!CCryptoKeyStore::SetCryptedPQMasterSeed(seed))
+        return false;
+    if (!memonly && fFileBacked) {
+        CWalletDB* pdb = pwalletdbEncryption ? pwalletdbEncryption : NULL;
+        if (pdb) {
+            if (!pdb->WriteCryptedPQMasterSeed(seed))
+                throw std::runtime_error(std::string(__func__) + ": writing cpqseed failed");
+        } else {
+            if (!CWalletDB(strWalletFile).WriteCryptedPQMasterSeed(seed))
+                throw std::runtime_error(std::string(__func__) + ": writing cpqseed failed");
+        }
+    }
+    return true;
+}
+
+bool CWallet::LoadPQKeyMeta(const CPQKeyID& id, const CPQKeyMeta& meta)
+{
+    LOCK(cs_wallet);
+    if (!CCryptoKeyStore::AddPQKeyMeta(id, meta))
+        return false;
+    if (meta.nCreateTime > 0)
+        UpdateTimeFirstKey(meta.nCreateTime);
+    return true;
+}
+
+bool CWallet::AddPQKeyMetaToWallet(const CPQKeyID& id, const CPQKeyMeta& meta)
+{
+    LOCK(cs_wallet);
+    if (!CCryptoKeyStore::AddPQKeyMeta(id, meta))
+        return false;
+    if (meta.nCreateTime > 0)
+        UpdateTimeFirstKey(meta.nCreateTime);
+    if (fFileBacked) {
+        if (!CWalletDB(strWalletFile).WritePQKeyMeta(id, meta))
+            return false;
+    }
+    return true;
+}
+
+bool CWallet::EnsurePQMasterSeed()
+{
+    LOCK(cs_wallet);
+    CPQMasterSeed existing;
+    if (GetPQMasterSeed(existing) && !existing.IsNull())
+        return true;
+
+    if (IsCrypted() && IsLocked())
+        return false;
+
+    CPQMasterSeed fresh;
+    fresh.nVersion = CPQMasterSeed::CURRENT_VERSION;
+    fresh.vchSeed.resize(pqc::MASTER_SEED_LEN);
+    GetStrongRandBytes(&fresh.vchSeed[0], pqc::MASTER_SEED_LEN);
+    fresh.id = fresh.GetSeedHash();
+    fresh.fCrypted = false;
+    fresh.nCreateTime = GetTime();
+
+    if (IsCrypted()) {
+        CPQMasterSeed crypted;
+        bool ok = EncryptAndSetPQMasterSeed(fresh, crypted);
+        fresh.SetNull();
+        if (!ok)
+            return false;
+        return SetCryptedPQMasterSeed(crypted, false);
+    }
+    return SetPQMasterSeed(fresh, false);
+}
+
+bool CWallet::DeriveNewPQAddress(uint8_t scheme_id, uint8_t change, CPQKeyID& idOut, CPQKeyMeta& metaOut)
+{
+    if (!pqc::IsValidScheme(scheme_id) || (change != 0 && change != 1))
+        return false;
+
+    LOCK(cs_wallet);
+    if (!EnsurePQMasterSeed())
+        return false;
+
+    CPQMasterSeed stored;
+    if (!GetPQMasterSeed(stored) || stored.IsNull())
+        return false;
+
+    CPQMasterSeed plain;
+    if (IsCrypted()) {
+        if (IsLocked() || !DecryptPQMasterSeed(plain))
+            return false;
+    } else {
+        plain = stored;
+    }
+
+    uint32_t idx = 0;
+    if (scheme_id == pqc::SCHEME_ML_DSA_65) {
+        idx = (change == 0) ? stored.nExternalMLDSA : stored.nInternalMLDSA;
+    } else {
+        idx = (change == 0) ? stored.nExternalSLHDSA : stored.nInternalSLHDSA;
+    }
+
+    std::vector<unsigned char> keySeed(pqc::SeedSize(scheme_id));
+    bool ok = pqc::DeriveKeySeed(&plain.vchSeed[0], plain.vchSeed.size(),
+                                 scheme_id, 0, change, idx,
+                                 &keySeed[0], keySeed.size());
+    plain.SetNull();
+    if (!ok) {
+        memory_cleanse(&keySeed[0], keySeed.size());
+        return false;
+    }
+
+    std::vector<unsigned char> pk, sk;
+    ok = pqc::KeypairFromSeed(scheme_id, &keySeed[0], keySeed.size(), pk, sk);
+    memory_cleanse(&keySeed[0], keySeed.size());
+    if (!sk.empty())
+        memory_cleanse(&sk[0], sk.size());
+    if (!ok)
+        return false;
+
+    CPQKeyMeta meta;
+    meta.nVersion = CPQKeyMeta::CURRENT_VERSION;
+    meta.nScheme = scheme_id;
+    meta.nAccount = 0;
+    meta.nChange = change;
+    meta.nIndex = idx;
+    meta.vchPubKey = pk;
+    meta.nCreateTime = GetTime();
+
+    CPQKeyID id;
+    if (!meta.GetPQKeyID(id))
+        return false;
+
+    if (!AddPQKeyMetaToWallet(id, meta))
+        return false;
+
+    if (scheme_id == pqc::SCHEME_ML_DSA_65) {
+        if (change == 0) stored.nExternalMLDSA = idx + 1;
+        else stored.nInternalMLDSA = idx + 1;
+    } else {
+        if (change == 0) stored.nExternalSLHDSA = idx + 1;
+        else stored.nInternalSLHDSA = idx + 1;
+    }
+
+    if (IsCrypted()) {
+        if (!SetCryptedPQMasterSeed(stored, false))
+            return false;
+    } else {
+        if (!SetPQMasterSeed(stored, false))
+            return false;
+    }
+
+    idOut = id;
+    metaOut = meta;
+    return true;
+}
+
+bool CWallet::GetPQMasterSeedPlain(SecureVector& seedOut, CPQMasterSeed& metaOut) const
+{
+    LOCK(cs_wallet);
+    CPQMasterSeed stored;
+    if (!GetPQMasterSeed(stored) || stored.IsNull())
+        return false;
+
+    if (IsCrypted()) {
+        if (IsLocked())
+            return false;
+        CPQMasterSeed plain;
+        if (!DecryptPQMasterSeed(plain))
+            return false;
+        seedOut = plain.vchSeed;
+        metaOut = stored;
+        plain.SetNull();
+        return true;
+    }
+
+    seedOut = stored.vchSeed;
+    metaOut = stored;
+    return true;
+}
+
+bool CWallet::ImportPQMasterSeed(const SecureVector& seedIn, uint32_t gapLimit, uint32_t& nDerivedOut)
+{
+    if (seedIn.size() != pqc::MASTER_SEED_LEN)
+        return false;
+
+    LOCK(cs_wallet);
+    if (IsCrypted() && IsLocked())
+        return false;
+
+    CPQMasterSeed fresh;
+    fresh.nVersion = CPQMasterSeed::CURRENT_VERSION;
+    fresh.vchSeed = seedIn;
+    fresh.id = fresh.GetSeedHash();
+    fresh.fCrypted = false;
+    fresh.nExternalMLDSA = gapLimit;
+    fresh.nInternalMLDSA = gapLimit;
+    fresh.nExternalSLHDSA = gapLimit;
+    fresh.nInternalSLHDSA = gapLimit;
+    fresh.nCreateTime = 1; // Ensure rescan covers full chain
+
+    if (IsCrypted()) {
+        CPQMasterSeed crypted;
+        bool ok = EncryptAndSetPQMasterSeed(fresh, crypted);
+        if (!ok) {
+            fresh.SetNull();
+            return false;
+        }
+        if (!SetCryptedPQMasterSeed(crypted, false)) {
+            fresh.SetNull();
+            return false;
+        }
+    } else {
+        if (!SetPQMasterSeed(fresh, false)) {
+            fresh.SetNull();
+            return false;
+        }
+    }
+
+    // Derive 0..gapLimit-1 external + internal for both schemes so wallet recognizes all UTXOs
+    nDerivedOut = 0;
+    const uint8_t schemes[2] = {pqc::SCHEME_ML_DSA_65, pqc::SCHEME_SLH_DSA_SHA2_128S};
+    for (int s = 0; s < 2; ++s) {
+        uint8_t scheme = schemes[s];
+        for (uint8_t chg = 0; chg <= 1; ++chg) {
+            for (uint32_t idx = 0; idx < gapLimit; ++idx) {
+                std::vector<unsigned char> keySeed(pqc::SeedSize(scheme));
+                if (!pqc::DeriveKeySeed(&seedIn[0], seedIn.size(), scheme, 0, chg, idx, &keySeed[0], keySeed.size())) {
+                    memory_cleanse(&keySeed[0], keySeed.size());
+                    fresh.SetNull();
+                    return false;
+                }
+                std::vector<unsigned char> pk, sk;
+                bool ok = pqc::KeypairFromSeed(scheme, &keySeed[0], keySeed.size(), pk, sk);
+                memory_cleanse(&keySeed[0], keySeed.size());
+                if (!sk.empty()) memory_cleanse(&sk[0], sk.size());
+                if (!ok) {
+                    fresh.SetNull();
+                    return false;
+                }
+                CPQKeyMeta meta;
+                meta.nVersion = CPQKeyMeta::CURRENT_VERSION;
+                meta.nScheme = scheme;
+                meta.nAccount = 0;
+                meta.nChange = chg;
+                meta.nIndex = idx;
+                meta.vchPubKey = pk;
+                meta.nCreateTime = 1;
+                CPQKeyID id;
+                if (!meta.GetPQKeyID(id) || !AddPQKeyMetaToWallet(id, meta)) {
+                    fresh.SetNull();
+                    return false;
+                }
+                ++nDerivedOut;
+            }
+        }
+    }
+    fresh.SetNull();
+    return true;
 }

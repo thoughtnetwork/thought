@@ -83,7 +83,11 @@ isminetype IsMine(const CKeyStore &keystore, const CScript& scriptPubKey)
         break;
     }
     case TX_PQ_PUBKEYHASH:
-        // Wired to keystore PQC key storage in WS-2.3
+        if (vSolutions.size() == 2 && vSolutions[0].size() == 1 && vSolutions[1].size() == 32) {
+            CPQKeyID pqID(vSolutions[0][0], uint256(vSolutions[1]));
+            if (keystore.HavePQKey(pqID))
+                return ISMINE_SPENDABLE;
+        }
         break;
     }
 

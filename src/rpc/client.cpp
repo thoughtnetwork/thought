@@ -112,6 +112,8 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "sendrawtransaction", 2, "instantsend" },
     { "sendrawtransaction", 3, "bypasslimits" },
     { "fundrawtransaction", 1, "options" },
+    { "importpqseed", 1, "gap_limit" },
+    { "importpqseed", 2, "rescan" },
     { "gettxout", 1, "n" },
     { "gettxout", 2, "include_mempool" },
     { "gettxoutproof", 0, "txids" },

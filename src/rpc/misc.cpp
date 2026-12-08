@@ -225,6 +225,13 @@ public:
         obj.push_back(Pair("scheme_id", (int)pqKeyID.nScheme));
         obj.push_back(Pair("scheme", pqc::SchemeName(pqKeyID.nScheme)));
         obj.push_back(Pair("p2pqh_hash", HexStr(pqKeyID.hash.begin(), pqKeyID.hash.end())));
+        CPQKeyMeta meta;
+        if (pwalletMain && pwalletMain->GetPQKeyMeta(pqKeyID, meta)) {
+            obj.push_back(Pair("pubkey", HexStr(meta.vchPubKey)));
+            obj.push_back(Pair("pq_account", (int)meta.nAccount));
+            obj.push_back(Pair("pq_change", (int)meta.nChange));
+            obj.push_back(Pair("pq_index", (int)meta.nIndex));
+        }
         return obj;
     }
 };

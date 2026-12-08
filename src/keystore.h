@@ -8,6 +8,7 @@
 
 #include "hdchain.h"
 #include "key.h"
+#include "pqchain.h"
 #include "pubkey.h"
 #include "script/script.h"
 #include "script/standard.h"
@@ -45,12 +46,21 @@ public:
     virtual bool RemoveWatchOnly(const CScript &dest) =0;
     virtual bool HaveWatchOnly(const CScript &dest) const =0;
     virtual bool HaveWatchOnly() const =0;
+
+    //! Support for v0.18.5 PQC (P2PQH) keys
+    virtual bool AddPQKeyMeta(const CPQKeyID& id, const CPQKeyMeta& meta) { return false; }
+    virtual bool HavePQKey(const CPQKeyID& id) const { return false; }
+    virtual bool GetPQKeyMeta(const CPQKeyID& id, CPQKeyMeta& metaOut) const { return false; }
+    virtual bool GetPQPubKey(const CPQKeyID& id, std::vector<unsigned char>& pkOut) const { return false; }
+    virtual bool SignPQ(const CPQKeyID& id, const uint256& sighash, std::vector<unsigned char>& sigOut) const { return false; }
+    virtual bool GetPQMasterSeed(CPQMasterSeed& seedOut) const { return false; }
 };
 
 typedef std::map<CKeyID, CKey> KeyMap;
 typedef std::map<CKeyID, CPubKey> WatchKeyMap;
 typedef std::map<CScriptID, CScript > ScriptMap;
 typedef std::set<CScript> WatchOnlySet;
+typedef std::map<CPQKeyID, CPQKeyMeta> PQKeyMetaMap;
 
 /** Basic key store, that keeps keys in an address->secret map */
 class CBasicKeyStore : public CKeyStore
@@ -62,6 +72,11 @@ protected:
     WatchOnlySet setWatchOnly;
     /* the HD chain data model*/
     CHDChain hdChain;
+    /* v0.18.5 PQC deterministic master seed & public key metadata */
+    CPQMasterSeed pqMasterSeed;
+    PQKeyMetaMap mapPQKeys;
+
+    bool SignPQWithSeed(const CPQMasterSeed& plainSeed, const CPQKeyMeta& meta, const uint256& sighash, std::vector<unsigned char>& sigOut) const;
 
 public:
     bool AddKeyPubKey(const CKey& key, const CPubKey &pubkey) override;
@@ -111,6 +126,14 @@ public:
     virtual bool HaveWatchOnly() const override;
 
     virtual bool GetHDChain(CHDChain& hdChainRet) const;
+
+    bool AddPQKeyMeta(const CPQKeyID& id, const CPQKeyMeta& meta) override;
+    bool HavePQKey(const CPQKeyID& id) const override;
+    bool GetPQKeyMeta(const CPQKeyID& id, CPQKeyMeta& metaOut) const override;
+    bool GetPQPubKey(const CPQKeyID& id, std::vector<unsigned char>& pkOut) const override;
+    bool SignPQ(const CPQKeyID& id, const uint256& sighash, std::vector<unsigned char>& sigOut) const override;
+    virtual bool SetPQMasterSeed(const CPQMasterSeed& seed);
+    bool GetPQMasterSeed(CPQMasterSeed& seedOut) const override;
 };
 
 typedef std::vector<unsigned char, secure_allocator<unsigned char> > CKeyingMaterial;

@@ -262,6 +262,13 @@ bool CCryptoKeyStore::Unlock(const CKeyingMaterial& vMasterKeyIn, bool fForMixin
                 return false;
             }
         }
+        if (!cryptedPQMasterSeed.IsNull()) {
+            CPQMasterSeed pqSeedTmp;
+            if (!DecryptPQMasterSeed(pqSeedTmp) || cryptedPQMasterSeed.id != pqSeedTmp.GetSeedHash()) {
+                vMasterKey.clear();
+                return false;
+            }
+        }
         fDecryptionThoroughlyChecked = true;
     }
     fOnlyMixingAllowed = fForMixingOnly;
@@ -501,4 +508,128 @@ bool CCryptoKeyStore::GetHDChain(CHDChain& hdChainRet) const
 
     hdChainRet = hdChain;
     return !hdChain.IsNull();
+}
+
+bool CCryptoKeyStore::EncryptPQMasterSeed(const CKeyingMaterial& vMasterKeyIn)
+{
+    LOCK(cs_KeyStore);
+    if (!cryptedPQMasterSeed.IsNull())
+        return false;
+    if (pqMasterSeed.IsNull() || pqMasterSeed.IsCrypted())
+        return false;
+    if (pqMasterSeed.id != pqMasterSeed.GetSeedHash())
+        return false;
+
+    std::vector<unsigned char> vchCryptedSeed;
+    if (!EncryptSecret(vMasterKeyIn, pqMasterSeed.vchSeed, pqMasterSeed.id, vchCryptedSeed))
+        return false;
+
+    cryptedPQMasterSeed = pqMasterSeed;
+    cryptedPQMasterSeed.fCrypted = true;
+    cryptedPQMasterSeed.vchSeed.assign(vchCryptedSeed.begin(), vchCryptedSeed.end());
+    pqMasterSeed.SetNull();
+    return true;
+}
+
+bool CCryptoKeyStore::EncryptAndSetPQMasterSeed(const CPQMasterSeed& plainSeed, CPQMasterSeed& cryptedOut)
+{
+    LOCK(cs_KeyStore);
+    if (!IsCrypted() || IsLocked())
+        return false;
+    if (plainSeed.IsNull() || plainSeed.IsCrypted() || plainSeed.vchSeed.size() != pqc::MASTER_SEED_LEN)
+        return false;
+    if (plainSeed.id != plainSeed.GetSeedHash())
+        return false;
+
+    std::vector<unsigned char> vchCryptedSeed;
+    if (!EncryptSecret(vMasterKey, plainSeed.vchSeed, plainSeed.id, vchCryptedSeed))
+        return false;
+
+    cryptedOut = plainSeed;
+    cryptedOut.fCrypted = true;
+    cryptedOut.vchSeed.assign(vchCryptedSeed.begin(), vchCryptedSeed.end());
+    cryptedPQMasterSeed = cryptedOut;
+    pqMasterSeed.SetNull();
+    return true;
+}
+
+bool CCryptoKeyStore::DecryptPQMasterSeed(CPQMasterSeed& seedRet) const
+{
+    LOCK(cs_KeyStore);
+    if (!IsCrypted()) {
+        seedRet = pqMasterSeed;
+        return !pqMasterSeed.IsNull();
+    }
+    if (cryptedPQMasterSeed.IsNull() || !cryptedPQMasterSeed.IsCrypted())
+        return false;
+    if (vMasterKey.empty())
+        return false;
+
+    std::vector<unsigned char> vchCryptedSeed(cryptedPQMasterSeed.vchSeed.begin(), cryptedPQMasterSeed.vchSeed.end());
+    CKeyingMaterial vchPlainSeed;
+    if (!DecryptSecret(vMasterKey, vchCryptedSeed, cryptedPQMasterSeed.id, vchPlainSeed))
+        return false;
+
+    seedRet = cryptedPQMasterSeed;
+    seedRet.fCrypted = false;
+    seedRet.vchSeed.assign(vchPlainSeed.begin(), vchPlainSeed.end());
+    if (seedRet.vchSeed.size() != pqc::MASTER_SEED_LEN || seedRet.GetSeedHash() != cryptedPQMasterSeed.id) {
+        seedRet.SetNull();
+        return false;
+    }
+    return true;
+}
+
+bool CCryptoKeyStore::SetPQMasterSeed(const CPQMasterSeed& seed)
+{
+    LOCK(cs_KeyStore);
+    if (IsCrypted() || seed.IsCrypted())
+        return false;
+    pqMasterSeed = seed;
+    return true;
+}
+
+bool CCryptoKeyStore::SetCryptedPQMasterSeed(const CPQMasterSeed& seed)
+{
+    LOCK(cs_KeyStore);
+    if (!SetCrypted() || !seed.IsCrypted())
+        return false;
+    cryptedPQMasterSeed = seed;
+    return true;
+}
+
+bool CCryptoKeyStore::GetPQMasterSeed(CPQMasterSeed& seedOut) const
+{
+    LOCK(cs_KeyStore);
+    if (IsCrypted()) {
+        seedOut = cryptedPQMasterSeed;
+        return !cryptedPQMasterSeed.IsNull();
+    }
+    seedOut = pqMasterSeed;
+    return !pqMasterSeed.IsNull();
+}
+
+bool CCryptoKeyStore::SignPQ(const CPQKeyID& id, const uint256& sighash, std::vector<unsigned char>& sigOut) const
+{
+    if (!IsCrypted())
+        return CBasicKeyStore::SignPQ(id, sighash, sigOut);
+
+    if (IsLocked())
+        return false;
+
+    CPQKeyMeta meta;
+    CPQMasterSeed plainSeed;
+    {
+        LOCK(cs_KeyStore);
+        PQKeyMetaMap::const_iterator mi = mapPQKeys.find(id);
+        if (mi == mapPQKeys.end())
+            return false;
+        meta = mi->second;
+    }
+    if (!DecryptPQMasterSeed(plainSeed))
+        return false;
+
+    bool ok = SignPQWithSeed(plainSeed, meta, sighash, sigOut);
+    plainSeed.SetNull();
+    return ok;
 }

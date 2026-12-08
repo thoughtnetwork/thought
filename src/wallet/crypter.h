@@ -122,6 +122,7 @@ class CCryptoKeyStore : public CBasicKeyStore
 private:
     CryptedKeyMap mapCryptedKeys;
     CHDChain cryptedHDChain;
+    CPQMasterSeed cryptedPQMasterSeed;
 
     CKeyingMaterial vMasterKey;
 
@@ -145,6 +146,12 @@ protected:
     bool DecryptHDChain(CHDChain& hdChainRet) const;
     bool SetHDChain(const CHDChain& chain);
     bool SetCryptedHDChain(const CHDChain& chain);
+
+    bool EncryptPQMasterSeed(const CKeyingMaterial& vMasterKeyIn);
+    bool EncryptAndSetPQMasterSeed(const CPQMasterSeed& plainSeed, CPQMasterSeed& cryptedOut);
+    bool DecryptPQMasterSeed(CPQMasterSeed& seedRet) const;
+    bool SetPQMasterSeed(const CPQMasterSeed& seed) override;
+    bool SetCryptedPQMasterSeed(const CPQMasterSeed& seed);
 
     bool Unlock(const CKeyingMaterial& vMasterKeyIn, bool fForMixingOnly = false);
 
@@ -220,6 +227,8 @@ public:
     }
 
     virtual bool GetHDChain(CHDChain& hdChainRet) const override;
+    bool GetPQMasterSeed(CPQMasterSeed& seedOut) const override;
+    bool SignPQ(const CPQKeyID& id, const uint256& sighash, std::vector<unsigned char>& sigOut) const override;
 
     /**
      * Wallet status (encrypted, locked) changed.

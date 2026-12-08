@@ -852,6 +852,16 @@ public:
     bool AddHDPubKey(const CExtPubKey &extPubKey, bool fInternal);
     //! loads a HDPubKey into the wallets memory
     bool LoadHDPubKey(const CHDPubKey &hdPubKey);
+
+    //! v0.18.5 PQC deterministic master seed & key management
+    bool SetPQMasterSeed(const CPQMasterSeed& seed, bool memonly);
+    bool SetCryptedPQMasterSeed(const CPQMasterSeed& seed, bool memonly);
+    bool LoadPQKeyMeta(const CPQKeyID& id, const CPQKeyMeta& meta);
+    bool AddPQKeyMetaToWallet(const CPQKeyID& id, const CPQKeyMeta& meta);
+    bool EnsurePQMasterSeed();
+    bool DeriveNewPQAddress(uint8_t scheme_id, uint8_t change, CPQKeyID& idOut, CPQKeyMeta& metaOut);
+    bool GetPQMasterSeedPlain(SecureVector& seedOut, CPQMasterSeed& metaOut) const;
+    bool ImportPQMasterSeed(const SecureVector& seedIn, uint32_t gapLimit, uint32_t& nDerivedOut);
     //! Adds a key to the store, and saves it to disk.
     bool AddKeyPubKey(const CKey& key, const CPubKey &pubkey) override;
     //! Adds a key to the store, without saving it to disk (used by LoadWallet)

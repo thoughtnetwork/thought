@@ -565,6 +565,41 @@ ReadKeyValue(CWallet* pwallet, CDataStream& ssKey, CDataStream& ssValue,
                 return false;
             }
         }
+        else if (strType == "pqseed")
+        {
+            CPQMasterSeed pqSeed;
+            ssValue >> pqSeed;
+            if (!pwallet->SetPQMasterSeed(pqSeed, true))
+            {
+                strErr = "Error reading wallet database: SetPQMasterSeed failed";
+                return false;
+            }
+        }
+        else if (strType == "cpqseed")
+        {
+            CPQMasterSeed pqSeed;
+            ssValue >> pqSeed;
+            if (!pwallet->SetCryptedPQMasterSeed(pqSeed, true))
+            {
+                strErr = "Error reading wallet database: SetCryptedPQMasterSeed failed";
+                return false;
+            }
+            wss.fIsEncrypted = true;
+        }
+        else if (strType == "pqmeta")
+        {
+            uint8_t nScheme = 0;
+            uint256 pkHash;
+            ssKey >> nScheme >> pkHash;
+            CPQKeyMeta meta;
+            ssValue >> meta;
+            CPQKeyID pqID(nScheme, pkHash);
+            if (!pwallet->LoadPQKeyMeta(pqID, meta))
+            {
+                strErr = "Error reading wallet database: LoadPQKeyMeta failed";
+                return false;
+            }
+        }
     } catch (...)
     {
         return false;
@@ -576,7 +611,9 @@ static bool IsKeyType(std::string strType)
 {
     return (strType== "key" || strType == "wkey" ||
             strType == "mkey" || strType == "ckey" ||
-            strType == "hdchain" || strType == "chdchain");
+            strType == "hdchain" || strType == "chdchain" ||
+            strType == "pqseed" || strType == "cpqseed" ||
+            strType == "pqmeta");
 }
 
 DBErrors CWalletDB::LoadWallet(CWallet* pwallet)
@@ -1002,6 +1039,29 @@ bool CWalletDB::WriteHDPubKey(const CHDPubKey& hdPubKey, const CKeyMetadata& key
         return false;
 
     return Write(std::make_pair(std::string("hdpubkey"), hdPubKey.extPubKey.pubkey), hdPubKey, false);
+}
+
+bool CWalletDB::WritePQMasterSeed(const CPQMasterSeed& seed)
+{
+    nWalletDBUpdateCounter++;
+    return Write(std::string("pqseed"), seed);
+}
+
+bool CWalletDB::WriteCryptedPQMasterSeed(const CPQMasterSeed& seed)
+{
+    nWalletDBUpdateCounter++;
+
+    if (!Write(std::string("cpqseed"), seed))
+        return false;
+
+    Erase(std::string("pqseed"));
+    return true;
+}
+
+bool CWalletDB::WritePQKeyMeta(const CPQKeyID& id, const CPQKeyMeta& meta)
+{
+    nWalletDBUpdateCounter++;
+    return Write(std::make_pair(std::string("pqmeta"), std::make_pair(id.nScheme, id.hash)), meta);
 }
 
 void CWalletDB::IncrementUpdateCounter()

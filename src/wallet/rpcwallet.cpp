@@ -134,6 +134,154 @@ UniValue getnewaddress(const JSONRPCRequest& request)
     return CThoughtAddress(keyID).ToString();
 }
 
+UniValue getnewpqaddress(const JSONRPCRequest& request)
+{
+    if (!EnsureWalletIsAvailable(request.fHelp))
+        return NullUniValue;
+
+    if (request.fHelp || request.params.size() > 2)
+        throw std::runtime_error(
+            "getnewpqaddress ( \"scheme\" \"account\" )\n"
+            "\nReturns a new post-quantum Bech32m Thought address (P2PQH) for receiving payments.\n"
+            "\nArguments:\n"
+            "1. \"scheme\"         (string, optional, default=\"slh-dsa-sha2-128s\") PQC scheme: \"slh-dsa-sha2-128s\" (0x02, default) or \"ml-dsa-65\" (0x01).\n"
+            "2. \"account\"        (string, optional) The account label to link with the address.\n"
+            "\nResult:\n"
+            "\"address\"           (string) The new Bech32m P2PQH address (tht1z... / tht1p...)\n"
+            "\nExamples:\n"
+            + HelpExampleCli("getnewpqaddress", "")
+            + HelpExampleCli("getnewpqaddress", "\"ml-dsa-65\"")
+        );
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    EnsureWalletIsUnlocked();
+
+    uint8_t scheme = pqc::SCHEME_DEFAULT;
+    if (request.params.size() > 0 && !request.params[0].isNull() && !request.params[0].get_str().empty()) {
+        if (!pqc::SchemeFromName(request.params[0].get_str(), scheme)) {
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "Unsupported PQC scheme (use \"slh-dsa-sha2-128s\" or \"ml-dsa-65\")");
+        }
+    }
+
+    std::string strAccount;
+    if (request.params.size() > 1)
+        strAccount = AccountFromValue(request.params[1]);
+
+    CPQKeyID pqID;
+    CPQKeyMeta meta;
+    if (!pwalletMain->DeriveNewPQAddress(scheme, 0, pqID, meta))
+        throw JSONRPCError(RPC_WALLET_ERROR, "Failed to derive new PQC address (ensure wallet is unlocked)");
+
+    pwalletMain->SetAddressBook(pqID, strAccount, "receive");
+
+    return CThoughtAddress(pqID).ToString();
+}
+
+UniValue dumppqseed(const JSONRPCRequest& request)
+{
+    if (!EnsureWalletIsAvailable(request.fHelp))
+        return NullUniValue;
+
+    if (request.fHelp || request.params.size() != 0)
+        throw std::runtime_error(
+            "dumppqseed\n"
+            "\nReturns the 32-byte PQC master seed (hex) and derivation counters for backup and Nuance wallet recovery.\n"
+            "Requires an unlocked wallet.\n"
+            "\nResult:\n"
+            "{\n"
+            "  \"pq_master_seed\": \"hex\",  (string) 32-byte master seed (64 hex chars)\n"
+            "  \"seed_id\": \"hex\",         (string) SHA256d seed identifier\n"
+            "  \"next_index\": { ... }\n"
+            "}\n"
+        );
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    EnsureWalletIsUnlocked();
+
+    if (!pwalletMain->EnsurePQMasterSeed())
+        throw JSONRPCError(RPC_WALLET_ERROR, "Failed to initialize PQC master seed");
+
+    SecureVector plainSeed;
+    CPQMasterSeed meta;
+    if (!pwalletMain->GetPQMasterSeedPlain(plainSeed, meta))
+        throw JSONRPCError(RPC_WALLET_ERROR, "Failed to decrypt PQC master seed");
+
+    std::string seedHex = HexStr(plainSeed.begin(), plainSeed.end());
+    memory_cleanse(&plainSeed[0], plainSeed.size());
+
+    UniValue nextIdx(UniValue::VOBJ);
+    nextIdx.push_back(Pair("ml_dsa_65_external", (int64_t)meta.nExternalMLDSA));
+    nextIdx.push_back(Pair("ml_dsa_65_internal", (int64_t)meta.nInternalMLDSA));
+    nextIdx.push_back(Pair("slh_dsa_sha2_128s_external", (int64_t)meta.nExternalSLHDSA));
+    nextIdx.push_back(Pair("slh_dsa_sha2_128s_internal", (int64_t)meta.nInternalSLHDSA));
+
+    UniValue ret(UniValue::VOBJ);
+    ret.push_back(Pair("pq_master_seed", seedHex));
+    ret.push_back(Pair("seed_id", meta.id.GetHex()));
+    ret.push_back(Pair("next_index", nextIdx));
+    return ret;
+}
+
+UniValue importpqseed(const JSONRPCRequest& request)
+{
+    if (!EnsureWalletIsAvailable(request.fHelp))
+        return NullUniValue;
+
+    if (request.fHelp || request.params.size() < 1 || request.params.size() > 3)
+        throw std::runtime_error(
+            "importpqseed \"hex_seed\" ( gap_limit rescan )\n"
+            "\nImports a 32-byte (64-hex-char) PQC master seed, derives addresses for both ML-DSA-65 and SLH-DSA-SHA2-128s,\n"
+            "and optionally rescans the blockchain.\n"
+            "\nArguments:\n"
+            "1. \"hex_seed\"  (string, required) 32-byte master seed in hex (64 hex chars).\n"
+            "2. gap_limit     (numeric, optional, default=20) Number of external + internal indices per scheme to pre-derive.\n"
+            "3. rescan        (boolean, optional, default=true) Rescan the blockchain for transactions.\n"
+        );
+
+    LOCK2(cs_main, pwalletMain->cs_wallet);
+    EnsureWalletIsUnlocked();
+
+    std::string strHex = request.params[0].get_str();
+    if (!IsHex(strHex) || strHex.size() != pqc::MASTER_SEED_LEN * 2)
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "pq_master_seed must be exactly 64 hex characters (32 bytes)");
+
+    std::vector<unsigned char> raw = ParseHex(strHex);
+    SecureVector seedVec(raw.begin(), raw.end());
+    memory_cleanse(&raw[0], raw.size());
+
+    uint32_t gapLimit = 20;
+    if (request.params.size() > 1 && !request.params[1].isNull()) {
+        int g = request.params[1].get_int();
+        if (g < 1 || g > 1000)
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "gap_limit must be between 1 and 1000");
+        gapLimit = (uint32_t)g;
+    }
+
+    bool fRescan = true;
+    if (request.params.size() > 2 && !request.params[2].isNull())
+        fRescan = request.params[2].get_bool();
+
+    uint32_t nDerived = 0;
+    bool ok = pwalletMain->ImportPQMasterSeed(seedVec, gapLimit, nDerived);
+    memory_cleanse(&seedVec[0], seedVec.size());
+    if (!ok)
+        throw JSONRPCError(RPC_WALLET_ERROR, "Failed to import PQC master seed");
+
+    if (fRescan && chainActive.Genesis()) {
+        pwalletMain->ScanForWalletTransactions(chainActive.Genesis(), true);
+        pwalletMain->ReacceptWalletTransactions();
+    }
+
+    CPQMasterSeed meta;
+    pwalletMain->GetPQMasterSeed(meta);
+
+    UniValue ret(UniValue::VOBJ);
+    ret.push_back(Pair("seed_id", meta.id.GetHex()));
+    ret.push_back(Pair("derived_keys", (int64_t)nDerived));
+    ret.push_back(Pair("rescanned", fRescan));
+    return ret;
+}
+
 
 CThoughtAddress GetAccountAddress(std::string strAccount, bool bForceNew=false)
 {
@@ -2894,6 +3042,9 @@ static const CRPCCommand commands[] =
     { "wallet",             "getaddressesbyaccount",    &getaddressesbyaccount,    true,   {"account"} },
     { "wallet",             "getbalance",               &getbalance,               false,  {"account","minconf","addlocked","include_watchonly"} },
     { "wallet",             "getnewaddress",            &getnewaddress,            true,   {"account"} },
+    { "wallet",             "getnewpqaddress",          &getnewpqaddress,          true,   {"scheme","account"} },
+    { "wallet",             "dumppqseed",               &dumppqseed,               true,   {} },
+    { "wallet",             "importpqseed",             &importpqseed,             true,   {"hex_seed","gap_limit","rescan"} },
     { "wallet",             "getrawchangeaddress",      &getrawchangeaddress,      true,   {} },
     { "wallet",             "getreceivedbyaccount",     &getreceivedbyaccount,     false,  {"account","minconf","addlocked"} },
     { "wallet",             "getreceivedbyaddress",     &getreceivedbyaddress,     false,  {"address","minconf","addlocked"} },

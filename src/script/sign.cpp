@@ -5,6 +5,7 @@
 
 #include "script/sign.h"
 
+#include "crypto/pqc/pqc.h"
 #include "key.h"
 #include "keystore.h"
 #include "policy/policy.h"
@@ -16,7 +17,9 @@
 
 typedef std::vector<unsigned char> valtype;
 
-TransactionSignatureCreator::TransactionSignatureCreator(const CKeyStore* keystoreIn, const CTransaction* txToIn, unsigned int nInIn, int nHashTypeIn) : BaseSignatureCreator(keystoreIn), txTo(txToIn), nIn(nInIn), nHashType(nHashTypeIn), checker(txTo, nIn) {}
+TransactionSignatureCreator::TransactionSignatureCreator(const CKeyStore* keystoreIn, const CTransaction* txToIn, unsigned int nInIn, int nHashTypeIn) : BaseSignatureCreator(keystoreIn), txTo(txToIn), nIn(nInIn), amount(0), nHashType(nHashTypeIn), checker(txTo, nIn, 0) {}
+
+TransactionSignatureCreator::TransactionSignatureCreator(const CKeyStore* keystoreIn, const CTransaction* txToIn, unsigned int nInIn, CAmount amountIn, int nHashTypeIn) : BaseSignatureCreator(keystoreIn), txTo(txToIn), nIn(nInIn), amount(amountIn), nHashType(nHashTypeIn), checker(txTo, nIn, amountIn) {}
 
 bool TransactionSignatureCreator::CreateSig(std::vector<unsigned char>& vchSig, const CKeyID& address, const CScript& scriptCode) const
 {
@@ -26,6 +29,17 @@ bool TransactionSignatureCreator::CreateSig(std::vector<unsigned char>& vchSig, 
 
     uint256 hash = SignatureHash(scriptCode, *txTo, nIn, nHashType);
     if (!key.Sign(hash, vchSig))
+        return false;
+    vchSig.push_back((unsigned char)nHashType);
+    return true;
+}
+
+bool TransactionSignatureCreator::CreatePQSig(std::vector<unsigned char>& vchSig, const CPQKeyID& pqid, const CScript& scriptPubKey) const
+{
+    if (!pqid.IsValid())
+        return false;
+    uint256 sighash = SignatureHashPQC(scriptPubKey, *txTo, nIn, nHashType, amount);
+    if (!keystore->SignPQ(pqid, sighash, vchSig))
         return false;
     vchSig.push_back((unsigned char)nHashType);
     return true;
@@ -96,8 +110,18 @@ static bool SignStep(const BaseSignatureCreator& creator, const CScript& scriptP
         scriptSigRet << OP_0; // workaround CHECKMULTISIG bug
         return (SignN(vSolutions, creator, scriptPubKey, scriptSigRet));
     case TX_PQ_PUBKEYHASH:
-        // Wired to PQC signing in WS-2.3
-        return false;
+    {
+        if (vSolutions.size() != 2 || vSolutions[0].size() != 1 || vSolutions[1].size() != 32)
+            return false;
+        CPQKeyID pqID(vSolutions[0][0], uint256(vSolutions[1]));
+        std::vector<unsigned char> vchSig, vchPubKey;
+        if (!creator.CreatePQSig(vchSig, pqID, scriptPubKey))
+            return false;
+        if (!creator.KeyStore().GetPQPubKey(pqID, vchPubKey))
+            return false;
+        scriptSigRet << vchSig << vchPubKey;
+        return true;
+    }
     }
     return false;
 }
@@ -124,16 +148,24 @@ bool ProduceSignature(const BaseSignatureCreator& creator, const CScript& fromPu
     }
 
     // Test solution
-    return VerifyScript(scriptSig, fromPubKey, STANDARD_SCRIPT_VERIFY_FLAGS, creator.Checker());
+    unsigned int verifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+    if (whichType == TX_PQ_PUBKEYHASH)
+        verifyFlags |= SCRIPT_VERIFY_PQC;
+    return VerifyScript(scriptSig, fromPubKey, verifyFlags, creator.Checker());
 }
 
 bool SignSignature(const CKeyStore &keystore, const CScript& fromPubKey, CMutableTransaction& txTo, unsigned int nIn, int nHashType)
+{
+    return SignSignature(keystore, fromPubKey, txTo, nIn, 0, nHashType);
+}
+
+bool SignSignature(const CKeyStore &keystore, const CScript& fromPubKey, CMutableTransaction& txTo, unsigned int nIn, CAmount amount, int nHashType)
 {
     assert(nIn < txTo.vin.size());
     CTxIn& txin = txTo.vin[nIn];
 
     CTransaction txToConst(txTo);
-    TransactionSignatureCreator creator(&keystore, &txToConst, nIn, nHashType);
+    TransactionSignatureCreator creator(&keystore, &txToConst, nIn, amount, nHashType);
 
     return ProduceSignature(creator, fromPubKey, txin.scriptSig);
 }
@@ -145,7 +177,7 @@ bool SignSignature(const CKeyStore &keystore, const CTransaction& txFrom, CMutab
     assert(txin.prevout.n < txFrom.vout.size());
     const CTxOut& txout = txFrom.vout[txin.prevout.n];
 
-    return SignSignature(keystore, txout.scriptPubKey, txTo, nIn, nHashType);
+    return SignSignature(keystore, txout.scriptPubKey, txTo, nIn, txout.nValue, nHashType);
 }
 
 static CScript PushAll(const std::vector<valtype>& values)
@@ -271,6 +303,10 @@ CScript CombineSignatures(const CScript& scriptPubKey, const BaseSignatureChecke
     std::vector<std::vector<unsigned char> > vSolutions;
     Solver(scriptPubKey, txType, vSolutions);
 
+    if (txType == TX_PQ_PUBKEYHASH) {
+        return !scriptSig1.empty() ? scriptSig1 : scriptSig2;
+    }
+
     std::vector<valtype> stack1;
     EvalScript(stack1, scriptSig1, SCRIPT_VERIFY_STRICTENC, BaseSignatureChecker());
     std::vector<valtype> stack2;
@@ -287,6 +323,11 @@ public:
     DummySignatureChecker() {}
 
     bool CheckSig(const std::vector<unsigned char>& scriptSig, const std::vector<unsigned char>& vchPubKey, const CScript& scriptCode) const override
+    {
+        return true;
+    }
+
+    bool CheckPQSig(const std::vector<unsigned char>& vchSigIn, const std::vector<unsigned char>& vchPubKey, const CScript& scriptPubKey, uint8_t schemeId) const override
     {
         return true;
     }
@@ -312,5 +353,15 @@ bool DummySignatureCreator::CreateSig(std::vector<unsigned char>& vchSig, const 
     vchSig[5 + 33] = 32;
     vchSig[6 + 33] = 0x01;
     vchSig[6 + 33 + 32] = SIGHASH_ALL;
+    return true;
+}
+
+bool DummySignatureCreator::CreatePQSig(std::vector<unsigned char>& vchSig, const CPQKeyID& pqid, const CScript& scriptPubKey) const
+{
+    size_t sigLen = pqc::SigSize(pqid.nScheme);
+    if (sigLen == 0)
+        return false;
+    vchSig.assign(sigLen + 1, 0x00);
+    vchSig.back() = (unsigned char)SIGHASH_ALL;
     return true;
 }

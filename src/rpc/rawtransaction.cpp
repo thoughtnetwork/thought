@@ -839,7 +839,11 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
                 }
                 Coin newcoin;
                 newcoin.out.scriptPubKey = scriptPubKey;
-                newcoin.out.nValue = 0;
+                newcoin.out.nValue = (!coin.IsSpent()) ? coin.out.nValue : 0;
+                UniValue vAmount = find_value(prevOut, "amount");
+                if (!vAmount.isNull()) {
+                    newcoin.out.nValue = AmountFromValue(vAmount);
+                }
                 newcoin.nHeight = 1;
                 view.AddCoin(out, std::move(newcoin), true);
             }
@@ -905,11 +909,12 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
             continue;
         }
         const CScript& prevPubKey = coin.out.scriptPubKey;
+        const CAmount& amount = coin.out.nValue;
 
         txin.scriptSig.clear();
         // Only sign SIGHASH_SINGLE if there's a corresponding output:
         if (!fHashSingle || (i < mergedTx.vout.size()))
-            SignSignature(keystore, prevPubKey, mergedTx, i, nHashType);
+            SignSignature(keystore, prevPubKey, mergedTx, i, amount, nHashType);
 
         // ... and merge in other signatures:
         BOOST_FOREACH(const CMutableTransaction& txv, txVariants) {
@@ -918,7 +923,10 @@ UniValue signrawtransaction(const JSONRPCRequest& request)
             }
         }
         ScriptError serror = SCRIPT_ERR_OK;
-        if (!VerifyScript(txin.scriptSig, prevPubKey, STANDARD_SCRIPT_VERIFY_FLAGS, TransactionSignatureChecker(&txConst, i), &serror)) {
+        unsigned int verifyFlags = STANDARD_SCRIPT_VERIFY_FLAGS;
+        if (prevPubKey.IsPayToPQPubKeyHash())
+            verifyFlags |= SCRIPT_VERIFY_PQC;
+        if (!VerifyScript(txin.scriptSig, prevPubKey, verifyFlags, TransactionSignatureChecker(&txConst, i, amount), &serror)) {
             TxInErrorToJSON(txin, vErrors, ScriptErrorString(serror));
         }
     }

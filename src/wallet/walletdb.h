@@ -11,6 +11,7 @@
 #include "wallet/db.h"
 #include "hdchain.h"
 #include "key.h"
+#include "pqchain.h"
 
 #include <list>
 #include <stdint.h>
@@ -139,6 +140,11 @@ public:
     bool WriteHDChain(const CHDChain& chain);
     bool WriteCryptedHDChain(const CHDChain& chain);
     bool WriteHDPubKey(const CHDPubKey& hdPubKey, const CKeyMetadata& keyMeta);
+
+    //! v0.18.5 PQC deterministic master seed & per-address metadata
+    bool WritePQMasterSeed(const CPQMasterSeed& seed);
+    bool WriteCryptedPQMasterSeed(const CPQMasterSeed& seed);
+    bool WritePQKeyMeta(const CPQKeyID& id, const CPQKeyMeta& meta);
 
     static void IncrementUpdateCounter();
     static unsigned int GetUpdateCounter();
