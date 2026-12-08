@@ -35,11 +35,17 @@ BOOST_AUTO_TEST_CASE(pow_limit_v2_compact_and_difficulty)
     BOOST_CHECK(!fOverflow);
     BOOST_CHECK(decoded == bnPowLimitV2);
 
-    // GetBlockProof must be positive and non-overflowing at 0x2100ffff
+    // GetBlockProof at CuckooV2ForkBlockHeight scales by 2^40 so 1 D=1.0 v2 block
+    // strictly outweighs an exploited v1 block at live mainnet D ~ 536,282,748 (0x1c1f4000).
     CBlockIndex idx;
     idx.nHeight = params.CuckooV2ForkBlockHeight;
     idx.nBits = compact;
-    BOOST_CHECK(GetBlockProof(idx) == arith_uint256(1));
+    BOOST_CHECK(GetBlockProof(idx) == (arith_uint256(1) << 40));
+
+    CBlockIndex idxExploitedV1;
+    idxExploitedV1.nHeight = params.CuckooV2ForkBlockHeight - 1;
+    idxExploitedV1.nBits = 0x1c1f4000U; // ~536M Cuckoo v1 difficulty (~1.37e11 raw work)
+    BOOST_CHECK(GetBlockProof(idx) > GetBlockProof(idxExploitedV1) * 7);
 
     // GetDifficulty reports exact 1.0 at CuckooV2ForkBlockHeight for 0x2100ffff
     BOOST_CHECK_CLOSE(GetDifficulty(&idx), 1.0, 1e-9);

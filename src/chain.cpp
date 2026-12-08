@@ -4,6 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "chain.h"
+#include "chainparams.h"
 
 /**
  * CChain implementation
@@ -133,7 +134,17 @@ arith_uint256 GetBlockProof(const CBlockIndex& block)
     // as it's too large for a arith_uint256. However, as 2**256 is at least as large
     // as bnTarget+1, it is equal to ((2**256 - bnTarget - 1) / (bnTarget+1)) + 1,
     // or ~bnTarget / (nTarget+1) + 1.
-    return (~bnTarget / (bnTarget + 1)) + 1;
+    arith_uint256 bnProof = (~bnTarget / (bnTarget + 1)) + 1;
+    // Scale Cuckoo v2 chainwork by 2^40 (~1.10e12 per D=1.0 v2 block) so real
+    // post-fork Cuckoo v2 work strictly outweighs exploited pre-fork v1 blocks
+    // (where degree=2.0 cycle grinding reached D ~ 5.36e8 => ~1.37e11 raw work),
+    // preventing any competing pre-fork v1 block from reorging out the v2 chain.
+    if (block.nHeight >= Params().GetConsensus().CuckooV2ForkBlockHeight) {
+        if (bnProof.bits() <= 215) {
+            bnProof <<= 40;
+        }
+    }
+    return bnProof;
 }
 
 int64_t GetBlockProofEquivalentTime(const CBlockIndex& to, const CBlockIndex& from, const CBlockIndex& tip, const Consensus::Params& params)
