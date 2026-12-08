@@ -330,8 +330,9 @@ libthought_wallet_a_SOURCES = \
   $(THOUGHT_CORE_H)
 
 # crypto primitives library
-crypto_libthought_crypto_a_CPPFLAGS = $(AM_CPPFLAGS) $(THOUGHT_CONFIG_INCLUDES) $(PIC_FLAGS)
+crypto_libthought_crypto_a_CPPFLAGS = $(AM_CPPFLAGS) $(THOUGHT_CONFIG_INCLUDES) $(PIC_FLAGS) -I$(srcdir)/crypto/pqc/mldsa -I$(srcdir)/crypto/pqc/slhdsa
 crypto_libthought_crypto_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS) $(PIC_FLAGS)
+crypto_libthought_crypto_a_CFLAGS = $(AM_CFLAGS) $(PIE_FLAGS) $(PIC_FLAGS)
 crypto_libthought_crypto_a_SOURCES = \
   crypto/aes.cpp \
   crypto/aes.h \
@@ -352,7 +353,24 @@ crypto_libthought_crypto_a_SOURCES = \
   crypto/cuckoo/cuckoo.h \
   crypto/cuckoo/cuckoo.cpp \
   crypto/cuckoo/verify.h \
-  crypto/cuckoo/verify.cpp
+  crypto/cuckoo/verify.cpp \
+  crypto/pqc/pqc.h \
+  crypto/pqc/pqc.cpp \
+  crypto/pqc/mldsa/mldsa_native.c \
+  crypto/pqc/mldsa/mldsa_native.h \
+  crypto/pqc/mldsa/mldsa_native_config.h \
+  crypto/pqc/slhdsa/slh_dsa.c \
+  crypto/pqc/slhdsa/slh_dsa.h \
+  crypto/pqc/slhdsa/slh_sha2.c \
+  crypto/pqc/slhdsa/sha2_256.c \
+  crypto/pqc/slhdsa/sha2_512.c \
+  crypto/pqc/slhdsa/sha2_api.h \
+  crypto/pqc/slhdsa/slh_adrs.h \
+  crypto/pqc/slhdsa/slh_param.h \
+  crypto/pqc/slhdsa/slh_sys.h \
+  crypto/pqc/slhdsa/slh_var.h \
+  crypto/pqc/slhdsa/plat_local.h \
+  crypto/pqc/slhdsa/cbmc.h
 
 # x11
 crypto_libthought_crypto_a_SOURCES += \
@@ -559,8 +577,9 @@ endif
 
 libthoughtconsensus_la_LDFLAGS = $(AM_LDFLAGS) -no-undefined $(RELDFLAGS)
 libthoughtconsensus_la_LIBADD = $(LIBSECP256K1) $(BLS_LIBS)
-libthoughtconsensus_la_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/obj -I$(srcdir)/secp256k1/include -DBUILD_THOUGHT_INTERNAL
+libthoughtconsensus_la_CPPFLAGS = $(AM_CPPFLAGS) -I$(builddir)/obj -I$(srcdir)/secp256k1/include -I$(srcdir)/crypto/pqc/mldsa -I$(srcdir)/crypto/pqc/slhdsa -DBUILD_THOUGHT_INTERNAL
 libthoughtconsensus_la_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libthoughtconsensus_la_CFLAGS = $(AM_CFLAGS) $(PIE_FLAGS)
 
 endif
 #

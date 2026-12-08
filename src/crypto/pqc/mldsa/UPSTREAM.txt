@@ -1,0 +1,9 @@
+Upstream: https://github.com/pq-code-package/mldsa-native
+Commit: 3442ec8 (2026-12-08)
+License: Apache-2.0 OR ISC OR MIT (see LICENSE)
+Configuration: Portable C99 single-compilation-unit build for FIPS 204 ML-DSA-65
+  - MLD_CONFIG_PARAMETER_SET = 65
+  - MLD_CONFIG_NAMESPACE_PREFIX = thought_mldsa65
+  - MLD_CONFIG_NO_ASM (portable C only; native assembly directories omitted)
+  - MLD_CONFIG_NO_RANDOMIZED_API (deterministic keypair_internal / signature_internal)
+  - MLD_CONFIG_CUSTOM_ZEROIZE (portable volatile zeroize)

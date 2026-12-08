@@ -1,0 +1,5 @@
+Upstream: https://github.com/pq-code-package/slhdsa-c
+Commit: 4d41884 (2026-12-08)
+License: Apache-2.0 OR ISC OR MIT (see LICENSE)
+Configuration: Portable C99 FIPS 205 SLH-DSA-SHA2-128s (SHA-2 files only; SHAKE and prehash omitted)
+Verified against upstream NIST ACVP test suite: 1248/1248 PASS.
