@@ -897,7 +897,7 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
 
         // Check against previous transactions
         // This is done last to help prevent CPU exhaustion denial-of-service attacks.
-        const bool fPQCActive = (chainActive.Height() + 1 >= Params().GetConsensus().nPQCHeight);
+        const bool fPQCActive = (chainActive.Height() + 1 >= GetPQCActivationHeight(Params().GetConsensus()));
         if (!fPQCActive) {
             BOOST_FOREACH(const CTxOut& txout, tx.vout) {
                 if (txout.scriptPubKey.IsPayToPQPubKeyHash())
@@ -1893,7 +1893,7 @@ int32_t ComputeBlockVersion(const CBlockIndex* pindexPrev, const Consensus::Para
 
     if (pindexPrev != NULL &&
         ((pindexPrev->nHeight + 1) < params.CuckooHardForkBlockHeight) &&
-        ((pindexPrev->nHeight + 1) < params.CuckooV2ForkBlockHeight)) {
+        ((pindexPrev->nHeight + 1) < GetV185ActivationHeight(params))) {
       nVersion = VERSIONBITS_SHA_TOP_BITS;
     }
 
@@ -1939,7 +1939,7 @@ int32_t ComputeBlockVersion(const CBlockIndex* pindexPrev, const Consensus::Para
 
     if (pindexPrev != NULL &&
         (((pindexPrev->nHeight + 1) >= params.CuckooHardForkBlockHeight) ||
-         ((pindexPrev->nHeight + 1) >= params.CuckooV2ForkBlockHeight))) {
+         ((pindexPrev->nHeight + 1) >= GetV185ActivationHeight(params)))) {
             nVersion |= CUCKOO_HARDFORK_VERSION_MASK;
     }
 
@@ -2131,8 +2131,8 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
         flags |= SCRIPT_VERIFY_NULLDUMMY;
     }
 
-    // Start enforcing v0.18.5 P2PQH / OP_CHECKPQSIG at nPQCHeight
-    if (pindex->nHeight >= chainparams.GetConsensus().nPQCHeight) {
+    // Start enforcing v0.18.5 P2PQH / OP_CHECKPQSIG at effective activation height
+    if (pindex->nHeight >= GetPQCActivationHeight(chainparams.GetConsensus())) {
         flags |= SCRIPT_VERIFY_PQC;
     }
 
@@ -2993,6 +2993,12 @@ bool ActivateBestChain(CValidationState &state, const CChainParams& chainparams,
         // Notify external listeners about the new tip.
         GetMainSignals().UpdatedBlockTip(pindexNewTip, pindexFork, fInitialDownload);
 
+        // Once v0.18.5 is active at or below the new tip, immediately drop any
+        // already-connected 0.18.4 / 0.19.x peers lacking NODE_PQC_185.
+        if (pindexNewTip && pindexNewTip->nHeight >= GetV185ActivationHeight(chainparams.GetConsensus()) && g_connman) {
+            DisconnectPre185Peers(*g_connman);
+        }
+
         // Always notify the UI if a new block tip was connected
         if (pindexFork != pindexNewTip) {
             uiInterface.NotifyBlockTip(fInitialDownload, pindexNewTip);
@@ -3457,7 +3463,7 @@ bool ContextualCheckBlockHeader(const CBlockHeader& block, CValidationState& sta
         return state.Invalid(false, REJECT_INVALID, "time-too-old", strprintf("block's timestamp is too early %d %d", block.GetBlockTime(), pindexPrev->GetMedianTimePast()));
 
     // Check timestamp (tightened post-Cuckoo-v2 to prevent time-decay gaming)
-    const int64_t nMaxFutureTime = (nHeight >= consensusParams.CuckooV2ForkBlockHeight)
+    const int64_t nMaxFutureTime = (nHeight >= GetV185ActivationHeight(consensusParams))
         ? consensusParams.nCuckooV2MaxFutureBlockTime
         : 2 * 60 * 60;
     if (block.GetBlockTime() > nAdjustedTime + nMaxFutureTime)
@@ -3576,7 +3582,7 @@ static bool AcceptBlockHeader(const CBlockHeader& block, CValidationState& state
         // Make sure we're using the right POW and height-gated Cuckoo v1 vs v2 rules
         int currentBlockHeight = pindexPrev->nHeight+1;
         if ((currentBlockHeight > chainparams.GetConsensus().CuckooRequiredBlockHeight ||
-             currentBlockHeight >= chainparams.GetConsensus().CuckooV2ForkBlockHeight) && !block.isCuckooPow())
+             currentBlockHeight >= GetV185ActivationHeight(chainparams.GetConsensus())) && !block.isCuckooPow())
         {
             return state.DoS(100, false, REJECT_INVALID, "bad-pow", false, strprintf("%s : bad pow algorithm", __func__));
         }

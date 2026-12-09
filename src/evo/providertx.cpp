@@ -13,6 +13,7 @@
 #include "hash.h"
 #include "messagesigner.h"
 #include "script/standard.h"
+#include "spork.h"
 #include "streams.h"
 #include "univalue.h"
 #include "validation.h"
@@ -107,7 +108,10 @@ bool CheckProRegTx(const CTransaction& tx, const CBlockIndex* pindexPrev, CValid
     if (ptx.keyIDOwner.IsNull() || !ptx.pubKeyOperator.IsValid() || ptx.keyIDVoting.IsNull()) {
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-key-null");
     }
-    if (!ptx.scriptPayout.IsPayToPublicKeyHash() && !ptx.scriptPayout.IsPayToScriptHash()) {
+    const bool fPQCActive = (pindexPrev == nullptr) ||
+                            (pindexPrev->nHeight + 1 >= GetPQCActivationHeight(Params().GetConsensus()));
+    if (!ptx.scriptPayout.IsPayToPublicKeyHash() && !ptx.scriptPayout.IsPayToScriptHash() &&
+        !(fPQCActive && ptx.scriptPayout.IsPayToPQPubKeyHash())) {
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-payee");
     }
 
@@ -248,7 +252,9 @@ bool CheckProUpServTx(const CTransaction& tx, const CBlockIndex* pindexPrev, CVa
                 // don't allow to set operator reward payee in case no operatorReward was set
                 return state.DoS(10, false, REJECT_INVALID, "bad-protx-operator-payee");
             }
-            if (!ptx.scriptOperatorPayout.IsPayToPublicKeyHash() && !ptx.scriptOperatorPayout.IsPayToScriptHash()) {
+            const bool fPQCActiveOp = (pindexPrev->nHeight + 1 >= GetPQCActivationHeight(Params().GetConsensus()));
+            if (!ptx.scriptOperatorPayout.IsPayToPublicKeyHash() && !ptx.scriptOperatorPayout.IsPayToScriptHash() &&
+                !(fPQCActiveOp && ptx.scriptOperatorPayout.IsPayToPQPubKeyHash())) {
                 return state.DoS(10, false, REJECT_INVALID, "bad-protx-operator-payee");
             }
         }
@@ -286,7 +292,10 @@ bool CheckProUpRegTx(const CTransaction& tx, const CBlockIndex* pindexPrev, CVal
     if (!ptx.pubKeyOperator.IsValid() || ptx.keyIDVoting.IsNull()) {
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-key-null");
     }
-    if (!ptx.scriptPayout.IsPayToPublicKeyHash() && !ptx.scriptPayout.IsPayToScriptHash()) {
+    const bool fPQCActive = (pindexPrev == nullptr) ||
+                            (pindexPrev->nHeight + 1 >= GetPQCActivationHeight(Params().GetConsensus()));
+    if (!ptx.scriptPayout.IsPayToPublicKeyHash() && !ptx.scriptPayout.IsPayToScriptHash() &&
+        !(fPQCActive && ptx.scriptPayout.IsPayToPQPubKeyHash())) {
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-payee");
     }
 

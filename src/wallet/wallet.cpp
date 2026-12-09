@@ -3435,7 +3435,7 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletT
         }
         nValue += recipient.nAmount;
 
-        if (recipient.scriptPubKey.IsPayToPQPubKeyHash() && chainActive.Height() + 1 < Params().GetConsensus().nPQCHeight)
+        if (recipient.scriptPubKey.IsPayToPQPubKeyHash() && chainActive.Height() + 1 < GetPQCActivationHeight(Params().GetConsensus()))
         {
             strFailReason = _("PQC (P2PQH) outputs are not active yet (bad-txns-pqc-not-active)");
             return false;

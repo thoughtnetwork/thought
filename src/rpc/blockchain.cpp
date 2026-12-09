@@ -17,6 +17,7 @@
 #include "policy/policy.h"
 #include "primitives/transaction.h"
 #include "rpc/server.h"
+#include "spork.h"
 #include "streams.h"
 #include "sync.h"
 #include "txdb.h"
@@ -72,7 +73,7 @@ double GetDifficulty(const CBlockIndex* blockindex)
     int scale = 29;
     // Scale the calculation for the Cuckoo v1 (0x2000ffff) and Cuckoo v2 (0x2100ffff) min difficulties.
     const Consensus::Params& consensusParams = Params().GetConsensus();
-    if (blockindex->nHeight >= consensusParams.CuckooV2ForkBlockHeight)
+    if (blockindex->nHeight >= GetV185ActivationHeight(consensusParams))
     {
         scale = 33;
     }

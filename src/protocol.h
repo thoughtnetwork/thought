@@ -298,6 +298,9 @@ enum ServiceFlags : uint64_t {
     // NODE_XTHIN means the node supports Xtreme Thinblocks
     // If this is turned off then the node will not service nor make xthin requests
     NODE_XTHIN = (1 << 4),
+    // NODE_PQC_185 means the node supports Thought Core v0.18.5 (P2PQH + Cuckoo v2).
+    // Collision-free with 0.18.4 and 0.19.x (which uses up to bit 10).
+    NODE_PQC_185 = (1 << 11),
 
     // Bits 24-31 are reserved for temporary experiments. Just pick a bit that
     // isn't getting used, or one not being used much, and notify the

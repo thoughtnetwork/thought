@@ -1380,7 +1380,8 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
     if (fDIP0003Active) {
         nMinPeerProtoVersion = MIN_PEER_PROTO_VERSION_DIP3;
     }
-    if (nHeight >= chainparams.GetConsensus().CuckooV2ForkBlockHeight) {
+    const bool fV185Active = (nHeight >= GetV185ActivationHeight(chainparams.GetConsensus()));
+    if (fV185Active) {
         nMinPeerProtoVersion = MIN_PEER_PROTO_VERSION_185;
     }
     // END TEMPORARY CODE
@@ -1472,12 +1473,12 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
             return false;
         }
 
-        if (nVersion < nMinPeerProtoVersion)
+        if (nVersion < nMinPeerProtoVersion || (fV185Active && !(nServices & NODE_PQC_185)))
         {
-            // disconnect from peers older than this proto version
-            LogPrintf("peer=%d using obsolete version %i; disconnecting\n", pfrom->id, nVersion);
+            // disconnect from peers older than this proto version or lacking v0.18.5 service flag
+            LogPrintf("peer=%d using incompatible version %i (services=0x%llx); disconnecting\n", pfrom->id, nVersion, (unsigned long long)nServices);
             connman.PushMessage(pfrom, CNetMsgMaker(INIT_PROTO_VERSION).Make(NetMsgType::REJECT, strCommand, REJECT_OBSOLETE,
-                               strprintf("Version must be %d or greater", nMinPeerProtoVersion)));
+                               fV185Active ? "Thought Core v0.18.5 (NODE_PQC_185) required" : strprintf("Version must be %d or greater", nMinPeerProtoVersion)));
             pfrom->fDisconnect = true;
             return false;
         }
@@ -1660,11 +1661,11 @@ bool static ProcessMessage(CNode* pfrom, const std::string& strCommand, CDataStr
     const CNetMsgMaker msgMaker(pfrom->GetSendVersion());
 
     // BEGIN TEMPORARY CODE
-    if (pfrom->nVersion < nMinPeerProtoVersion) {
-        // disconnect from peers with version < 70213 after DIP3 has activated through the BIP9 deployment
-        LogPrintf("peer=%d using obsolete version %i after DIP3 activation; disconnecting\n", pfrom->id, pfrom->GetSendVersion());
+    if (pfrom->nVersion < nMinPeerProtoVersion || (fV185Active && !(pfrom->nServices & NODE_PQC_185))) {
+        // disconnect legacy 0.18.4 / 0.19.x peers once v0.18.5 has activated via spork
+        LogPrintf("peer=%d using incompatible version %i (services=0x%llx) after activation; disconnecting\n", pfrom->id, pfrom->nVersion, (unsigned long long)pfrom->nServices);
         connman.PushMessage(pfrom, msgMaker.Make(NetMsgType::REJECT, strCommand, REJECT_OBSOLETE,
-                strprintf("Version must be %d or greater", nMinPeerProtoVersion)));
+                fV185Active ? "Thought Core v0.18.5 (NODE_PQC_185) required" : strprintf("Version must be %d or greater", nMinPeerProtoVersion)));
         pfrom->fDisconnect = true;
         return false;
     }

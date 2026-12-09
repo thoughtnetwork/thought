@@ -18,6 +18,7 @@
 #include "net.h"
 #include "policy/policy.h"
 #include "pow.h"
+#include "spork.h"
 #include "primitives/transaction.h"
 #include "script/standard.h"
 #include "timedata.h"
@@ -79,7 +80,7 @@ int64_t UpdateTime(CBlockHeader* pblock, const Consensus::Params& consensusParam
 
     // Updating time can change work required on testnet or post-Cuckoo-v2 (time-based decay):
     if (consensusParams.fPowAllowMinDifficultyBlocks ||
-        (pindexPrev && pindexPrev->nHeight + 1 >= consensusParams.CuckooV2ForkBlockHeight))
+        (pindexPrev && pindexPrev->nHeight + 1 >= GetV185ActivationHeight(consensusParams)))
         pblock->nBits = GetNextWorkRequired(pindexPrev, pblock, consensusParams);
 
     return nNewTime - nOldTime;

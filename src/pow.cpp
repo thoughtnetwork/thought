@@ -16,6 +16,7 @@
 #include "streams.h"
 #include "hash.h"
 #include "version.h"
+#include "spork.h"
 #include "crypto/cuckoo/verify.h"
 
 #include <math.h>
@@ -508,9 +509,10 @@ unsigned int GetNextWorkRequiredCuckooV2(const CBlockIndex* pindexLast, const CB
     assert(pindexLast != nullptr);
     const arith_uint256 bnPowLimitV2 = UintToArith256(params.cuckooPowLimitV2);
     const int currentBlockHeight = pindexLast->nHeight + 1;
+    const int nForkHeight = GetV185ActivationHeight(params);
 
     // Fork activation block hard-resets difficulty to cuckooPowLimitV2 (0x2100ffff, D=1.0).
-    if (currentBlockHeight <= params.CuckooV2ForkBlockHeight) {
+    if (currentBlockHeight <= nForkHeight) {
         return bnPowLimitV2.GetCompact();
     }
 
@@ -518,7 +520,7 @@ unsigned int GetNextWorkRequiredCuckooV2(const CBlockIndex* pindexLast, const CB
         return bnPowLimitV2.GetCompact();
     }
 
-    const CBlockIndex* pindexAnchor = pindexLast->GetAncestor(params.CuckooV2ForkBlockHeight);
+    const CBlockIndex* pindexAnchor = pindexLast->GetAncestor(nForkHeight);
     assert(pindexAnchor != nullptr);
 
     arith_uint256 refTarget;
@@ -550,7 +552,7 @@ unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHead
     int currentBlockHeight = pindexLast->nHeight + 1;
 
     // Cuckoo v2 hard-reset + integer ASERT-2d + time-based decay
-    if (currentBlockHeight >= params.CuckooV2ForkBlockHeight) {
+    if (currentBlockHeight >= GetV185ActivationHeight(params)) {
         return GetNextWorkRequiredCuckooV2(pindexLast, pblock, params);
     }
 
@@ -652,7 +654,7 @@ bool CheckProofOfWork(const CBlockHeader& blockHeader, uint256 hash, unsigned in
         }
 
         if (nHeight >= 0) {
-            if (nHeight >= params.CuckooV2ForkBlockHeight) {
+            if (nHeight >= GetV185ActivationHeight(params)) {
                 // Strict Cuckoo v2 rules: cuckooPowLimitV2, cuckooGraphSizeV2, strict edgemask bound
                 return bnTarget <= UintToArith256(params.cuckooPowLimitV2) &&
                        CheckCuckooProofOfWork(blockHeader, params.cuckooGraphSizeV2, true);
@@ -676,7 +678,7 @@ bool CheckProofOfWork(const CBlockHeader& blockHeader, uint256 hash, unsigned in
         return false;
     } else {
         // Post-Cuckoo-v2 blocks must use Cuckoo PoW
-        if (nHeight >= params.CuckooV2ForkBlockHeight) {
+        if (nHeight >= GetV185ActivationHeight(params)) {
             return false;
         }
         // Check proof of work matches claimed amount

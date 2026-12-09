@@ -10,7 +10,9 @@
 #include "messagesigner.h"
 #include "net_processing.h"
 #include "netmessagemaker.h"
+#include "version.h"
 
+#include <limits>
 #include <string>
 
 CSporkManager sporkManager;
@@ -30,6 +32,7 @@ std::map<int, int64_t> mapSporkDefaults = {
     {SPORK_15_DETERMINISTIC_MNS_ENABLED,     0},               // ON
     {SPORK_16_INSTANTSEND_AUTOLOCKS,         4070908800ULL},   // OFF
     {SPORK_17_QUORUM_DKG_ENABLED,            4070908800ULL},   // OFF
+    {SPORK_25_V185_ACTIVATION_HEIGHT,        4070908800ULL},   // OFF (height-valued: set to target block height to activate v0.18.5)
 };
 
 bool CSporkManager::SporkValueIsActive(int nSporkID, int64_t &nActiveValueRet) const
@@ -221,6 +224,20 @@ void CSporkManager::ExecuteSpork(int nSporkID, int nValue)
 
         ReprocessBlocks(nValue);
         nTimeExecuted = GetTime();
+    } else if (nSporkID == SPORK_25_V185_ACTIVATION_HEIGHT) {
+        int nTipHeight = 0;
+        {
+            LOCK(cs_main);
+            if (chainActive.Tip()) {
+                nTipHeight = chainActive.Tip()->nHeight;
+            }
+        }
+        const int nActivationHeight = GetV185ActivationHeight(Params().GetConsensus());
+        LogPrintf("CSporkManager::ExecuteSpork -- SPORK_25_V185_ACTIVATION_HEIGHT updated to %d (effective=%d, tip=%d)\n",
+                  nValue, nActivationHeight, nTipHeight);
+        if (nTipHeight >= nActivationHeight && g_connman) {
+            DisconnectPre185Peers(*g_connman);
+        }
     }
 }
 
@@ -236,9 +253,15 @@ bool CSporkManager::UpdateSpork(int nSporkID, int64_t nValue, CConnman& connman)
             return false;
         }
         spork.Relay(connman);
-        LOCK(cs);
-        mapSporksByHash[spork.GetHash()] = spork;
-        mapSporksActive[nSporkID][keyIDSigner] = spork;
+        {
+            LOCK(cs);
+            mapSporksByHash[spork.GetHash()] = spork;
+            mapSporksActive[nSporkID][keyIDSigner] = spork;
+        }
+        int64_t nActiveValue = 0;
+        if (SporkValueIsActive(nSporkID, nActiveValue)) {
+            ExecuteSpork(nSporkID, static_cast<int>(nActiveValue));
+        }
         return true;
     }
 
@@ -293,6 +316,7 @@ int CSporkManager::GetSporkIDByName(const std::string& strName)
     if (strName == "SPORK_15_DETERMINISTIC_MNS_ENABLED")        return SPORK_15_DETERMINISTIC_MNS_ENABLED;
     if (strName == "SPORK_16_INSTANTSEND_AUTOLOCKS")            return SPORK_16_INSTANTSEND_AUTOLOCKS;
     if (strName == "SPORK_17_QUORUM_DKG_ENABLED")               return SPORK_17_QUORUM_DKG_ENABLED;
+    if (strName == "SPORK_25_V185_ACTIVATION_HEIGHT")           return SPORK_25_V185_ACTIVATION_HEIGHT;
 
     LogPrint("spork", "CSporkManager::GetSporkIDByName -- Unknown Spork name '%s'\n", strName);
     return -1;
@@ -313,10 +337,46 @@ std::string CSporkManager::GetSporkNameByID(int nSporkID)
         case SPORK_15_DETERMINISTIC_MNS_ENABLED:        return "SPORK_15_DETERMINISTIC_MNS_ENABLED";
         case SPORK_16_INSTANTSEND_AUTOLOCKS:            return "SPORK_16_INSTANTSEND_AUTOLOCKS";
         case SPORK_17_QUORUM_DKG_ENABLED:               return "SPORK_17_QUORUM_DKG_ENABLED";
+        case SPORK_25_V185_ACTIVATION_HEIGHT:           return "SPORK_25_V185_ACTIVATION_HEIGHT";
         default:
             LogPrint("spork", "CSporkManager::GetSporkNameByID -- Unknown Spork ID %d\n", nSporkID);
             return "Unknown";
     }
+}
+
+int GetV185ActivationHeight(const Consensus::Params& params)
+{
+    const int64_t nSporkHeight = sporkManager.GetSporkValue(SPORK_25_V185_ACTIVATION_HEIGHT);
+    int nHeight = params.CuckooV2ForkBlockHeight;
+    if (nSporkHeight > 0 && nSporkHeight < std::numeric_limits<int>::max()) {
+        if (nSporkHeight < nHeight) {
+            nHeight = static_cast<int>(nSporkHeight);
+        }
+    }
+    return nHeight;
+}
+
+int GetPQCActivationHeight(const Consensus::Params& params)
+{
+    const int64_t nSporkHeight = sporkManager.GetSporkValue(SPORK_25_V185_ACTIVATION_HEIGHT);
+    int nHeight = params.nPQCHeight;
+    if (nSporkHeight > 0 && nSporkHeight < std::numeric_limits<int>::max()) {
+        if (nSporkHeight < nHeight) {
+            nHeight = static_cast<int>(nSporkHeight);
+        }
+    }
+    return nHeight;
+}
+
+void DisconnectPre185Peers(CConnman& connman)
+{
+    connman.ForEachNode([](CNode* pnode) {
+        if (pnode->nVersion < MIN_PEER_PROTO_VERSION_185 || !(pnode->nServices & NODE_PQC_185)) {
+            LogPrintf("v0.18.5 fork active: disconnecting legacy peer=%d (version=%d services=0x%llx subver=%s)\n",
+                      pnode->id, pnode->nVersion, (unsigned long long)pnode->nServices, pnode->cleanSubVer);
+            pnode->fDisconnect = true;
+        }
+    });
 }
 
 bool CSporkManager::GetSporkByHash(const uint256& hash, CSporkMessage &sporkRet)

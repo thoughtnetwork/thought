@@ -29,9 +29,21 @@ static const int SPORK_14_REQUIRE_SENTINEL_FLAG                         = 10013;
 static const int SPORK_15_DETERMINISTIC_MNS_ENABLED                     = 10014;
 static const int SPORK_16_INSTANTSEND_AUTOLOCKS                         = 10015;
 static const int SPORK_17_QUORUM_DKG_ENABLED                            = 10016;
+static const int SPORK_25_V185_ACTIVATION_HEIGHT                        = 10024;
 
 static const int SPORK_START                                            = SPORK_2_INSTANTSEND_ENABLED;
-static const int SPORK_END                                              = SPORK_17_QUORUM_DKG_ENABLED;
+static const int SPORK_END                                              = SPORK_25_V185_ACTIVATION_HEIGHT;
+
+namespace Consensus { struct Params; }
+
+//! Effective v0.18.5 Cuckoo v2 / fork activation height (spork-gated or chainparams fallback).
+int GetV185ActivationHeight(const Consensus::Params& params);
+
+//! Effective v0.18.5 P2PQH activation height (spork-gated or chainparams fallback).
+int GetPQCActivationHeight(const Consensus::Params& params);
+
+//! Disconnect already-connected peers that do not advertise v0.18.5 (NODE_PQC_185 + proto >= 70185).
+void DisconnectPre185Peers(CConnman& connman);
 
 extern std::map<int, int64_t> mapSporkDefaults;
 extern CSporkManager sporkManager;

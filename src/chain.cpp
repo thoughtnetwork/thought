@@ -5,6 +5,7 @@
 
 #include "chain.h"
 #include "chainparams.h"
+#include "spork.h"
 
 /**
  * CChain implementation
@@ -139,7 +140,7 @@ arith_uint256 GetBlockProof(const CBlockIndex& block)
     // post-fork Cuckoo v2 work strictly outweighs exploited pre-fork v1 blocks
     // (where degree=2.0 cycle grinding reached D ~ 7.01e8 => ~1.80e11 raw work),
     // giving ~100x safety margin with >185 bits of arith_uint256 headroom.
-    if (block.nHeight >= Params().GetConsensus().CuckooV2ForkBlockHeight) {
+    if (block.nHeight >= GetV185ActivationHeight(Params().GetConsensus())) {
         if (bnProof.bits() <= 211) {
             bnProof <<= 44;
         }

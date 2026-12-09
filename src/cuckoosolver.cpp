@@ -8,6 +8,7 @@
 
 #include "cuckoosolver.h"
 #include "pow.h"
+#include "spork.h"
 
 namespace cuckoo {
 
@@ -127,7 +128,7 @@ std::unique_ptr<CContext::solution_t> CContext::GetNextSolution()
 
 bool solve(CBlockHeader &header, Consensus::Params const &params, int nHeight)
 {
-    const bool fV2 = (nHeight >= 0 && nHeight >= params.CuckooV2ForkBlockHeight);
+    const bool fV2 = (nHeight >= 0 && nHeight >= GetV185ActivationHeight(params));
     const uint32_t graphSize = fV2 ? params.cuckooGraphSizeV2 : params.cuckooGraphSize;
     CContext ctx(graphSize, fV2);
 

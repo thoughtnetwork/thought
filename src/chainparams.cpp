@@ -384,7 +384,7 @@ public:
         consensus.BIP65Height = 0; // 0000039cf01242c7f921dcb4806a5994bc003b48c1973ae0c89b67809c2bb2ab
         consensus.BIP66Height = 0; // 0000002acdd29a14583540cb72e1c5cc83783560e38fa7081495d474fe1671f7
         consensus.DIP0001Height = 0;
-        consensus.nPQCHeight = 500000; // TODO: lock testnet H_185 activation height before testnet soak
+        consensus.nPQCHeight = std::numeric_limits<int>::max(); // Spork-gated via SPORK_25_V185_ACTIVATION_HEIGHT
         consensus.powLimit = uint256S("00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"); // ~uint256(0) >> 20
         consensus.cuckooPowLimit = uint256S("00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
         consensus.cuckooGraphSize = 24;
@@ -441,7 +441,7 @@ public:
         // Block to hard fork to Cuckoo Cycle POW
         consensus.CuckooHardForkBlockHeight = 44;
         consensus.CuckooRequiredBlockHeight = 100;
-        consensus.CuckooV2ForkBlockHeight = 500000; // TODO: lock testnet H_185 activation height before testnet soak
+        consensus.CuckooV2ForkBlockHeight = std::numeric_limits<int>::max(); // Spork-gated via SPORK_25_V185_ACTIVATION_HEIGHT
 
 
         // The best chain should have at least this much work.

@@ -501,8 +501,17 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
         if (g_connman->GetNodeCount(CConnman::CONNECTIONS_ALL) == 0)
             throw JSONRPCError(RPC_CLIENT_NOT_CONNECTED, "Thought Core is not connected!");
 
-        if (IsInitialBlockDownload())
-            throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Thought Core is downloading blocks...");
+        if (IsInitialBlockDownload()) {
+            // Allow serving block templates on a stale tip once the node has reached
+            // minimum chainwork and caught up to the best known peer header (prevents
+            // stale-tip mining deadlock on stalled testnets or post-outage recovery).
+            bool fStaleButSynced = !fImporting && !fReindex &&
+                chainActive.Tip() != nullptr &&
+                chainActive.Tip()->nChainWork >= UintToArith256(Params().GetConsensus().nMinimumChainWork) &&
+                (pindexBestHeader == nullptr || chainActive.Height() >= pindexBestHeader->nHeight);
+            if (!fStaleButSynced)
+                throw JSONRPCError(RPC_CLIENT_IN_INITIAL_DOWNLOAD, "Thought Core is downloading blocks...");
+        }
     }
 
     // when enforcement is on we need information about a masternode payee or otherwise our block is going to be orphaned by the network
@@ -543,6 +552,7 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
         }
 
         // Release the wallet and main lock while waiting
+        const int nWatchedForkHeight = GetV185ActivationHeight(Params().GetConsensus());
         LEAVE_CRITICAL_SECTION(cs_main);
         {
             checktxtime = boost::get_system_time() + boost::posix_time::minutes(1);
@@ -552,8 +562,16 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
             {
                 if (!cvBlockChange.timed_wait(lock, checktxtime))
                 {
-                    // Timeout: Check transactions for update
+                    // Timeout: Check transactions, spork activation changes, or live Cuckoo v2 decay
                     if (mempool.GetTransactionsUpdated() != nTransactionsUpdatedLastLP)
+                        break;
+                    const Consensus::Params& lpParams = Params().GetConsensus();
+                    const int nCurForkHeight = GetV185ActivationHeight(lpParams);
+                    if (nCurForkHeight != nWatchedForkHeight)
+                        break;
+                    CBlockIndex* ptipLP = chainActive.Tip();
+                    if (ptipLP && ptipLP->nHeight + 1 >= nCurForkHeight &&
+                        GetAdjustedTime() - ptipLP->GetBlockTime() > lpParams.nCuckooV2DecayGracePeriod)
                         break;
                     checktxtime += boost::posix_time::seconds(10);
                 }
@@ -569,8 +587,11 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
     // Update block
     static CBlockIndex* pindexPrev;
     static int64_t nStart;
+    static int nLastForkHeight = -1;
     static std::unique_ptr<CBlockTemplate> pblocktemplate;
+    const int nCurrentForkHeight = GetV185ActivationHeight(Params().GetConsensus());
     if (pindexPrev != chainActive.Tip() ||
+        nLastForkHeight != nCurrentForkHeight ||
         (mempool.GetTransactionsUpdated() != nTransactionsUpdatedLast && GetTime() - nStart > 5))
     {
         // Clear pindexPrev so future calls make a new block, despite any failures from here on
@@ -589,6 +610,7 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
 
         // Need to update only after we know CreateNewBlock succeeded
         pindexPrev = pindexPrevNew;
+        nLastForkHeight = nCurrentForkHeight;
     }
     CBlock* pblock = &pblocktemplate->block; // pointer for convenience
     const Consensus::Params& consensusParams = Params().GetConsensus();
@@ -713,7 +735,7 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
     result.push_back(Pair("curtime", pblock->GetBlockTime()));
     result.push_back(Pair("powchangeheight", consensusParams.CuckooHardForkBlockHeight));
     const int nNextHeight = pindexPrev->nHeight + 1;
-    const bool fCuckooV2 = nNextHeight >= consensusParams.CuckooV2ForkBlockHeight;
+    const bool fCuckooV2 = nNextHeight >= GetV185ActivationHeight(consensusParams);
     result.push_back(Pair("bits", strprintf("%08x", pblock->nBits)));
     result.push_back(Pair("previousbits", strprintf("%08x", pblocktemplate->nPrevBits)));
     result.push_back(Pair("height", (int64_t)nNextHeight));

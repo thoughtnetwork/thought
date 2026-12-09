@@ -3,13 +3,20 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "arith_uint256.h"
+#include "bls/bls.h"
 #include "chain.h"
 #include "chainparams.h"
+#include "consensus/validation.h"
 #include "crypto/cuckoo/verify.h"
+#include "crypto/pqc/pqc.h"
 #include "cuckoosolver.h"
+#include "evo/providertx.h"
+#include "evo/specialtx.h"
 #include "pow.h"
 #include "primitives/block.h"
 #include "rpc/server.h"
+#include "script/standard.h"
+#include "spork.h"
 #include "test/test_thought.h"
 
 #include <boost/test/unit_test.hpp>
@@ -238,6 +245,52 @@ BOOST_AUTO_TEST_CASE(asert_retarget_and_live_time_decay)
         BOOST_CHECK_CLOSE(dSaw, dHonest, 0.05);
     }
     fastChain[1130].nTime = baseTime;
+}
+
+BOOST_AUTO_TEST_CASE(protx_pqc_collateral_and_payout)
+{
+    SelectParams(CBaseChainParams::REGTEST);
+    const Consensus::Params& params = Params().GetConsensus();
+    BOOST_CHECK_EQUAL(GetPQCActivationHeight(params), params.nPQCHeight);
+
+    // Construct a ProRegTx with internal 314,000 THT P2PQH collateral AND P2PQH payoutAddress
+    CPQKeyID pqCollateral(pqc::SCHEME_SLH_DSA_SHA2_128S, uint256S("0x1111111111111111111111111111111111111111111111111111111111111111"));
+    CPQKeyID pqPayout(pqc::SCHEME_SLH_DSA_SHA2_128S, uint256S("0x2222222222222222222222222222222222222222222222222222222222222222"));
+
+    CKey ownerKey;
+    ownerKey.MakeNewKey(true);
+    CBLSSecretKey opKey;
+    opKey.MakeNewKey();
+
+    CMutableTransaction tx;
+    tx.nVersion = 3;
+    tx.nType = TRANSACTION_PROVIDER_REGISTER;
+    tx.vin.emplace_back(CTxIn(COutPoint(uint256S("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), 0)));
+    tx.vout.emplace_back(CTxOut(314000 * COIN, GetScriptForDestination(pqCollateral)));
+
+    CProRegTx ptx;
+    ptx.nVersion = CProRegTx::CURRENT_VERSION;
+    ptx.nType = 0;
+    ptx.nMode = 0;
+    ptx.collateralOutpoint = COutPoint(uint256(), 0); // internal collateral at vout[0]
+    ptx.keyIDOwner = ownerKey.GetPubKey().GetID();
+    ptx.pubKeyOperator = opKey.GetPublicKey();
+    ptx.keyIDVoting = ptx.keyIDOwner;
+    ptx.nOperatorReward = 0;
+    ptx.scriptPayout = GetScriptForDestination(pqPayout);
+    ptx.inputsHash = CalcTxInputsHash(CTransaction(tx));
+    SetTxPayload(tx, ptx);
+
+    // 1. Pre-H_185 (height 149 < 150): P2PQH scriptPayout must be rejected
+    CBlockIndex prevPre;
+    prevPre.nHeight = params.nPQCHeight - 2;
+    CValidationState statePre;
+    BOOST_CHECK(!CheckProRegTx(CTransaction(tx), &prevPre, statePre));
+    BOOST_CHECK_EQUAL(statePre.GetRejectReason(), "bad-protx-payee");
+
+    // 2. Post-H_185 (stateless / active): atomic 314,000 THT P2PQH internal collateral + P2PQH payout ACCEPTED
+    CValidationState statePost;
+    BOOST_CHECK(CheckProRegTx(CTransaction(tx), nullptr, statePost));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

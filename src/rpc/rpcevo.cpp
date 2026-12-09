@@ -225,14 +225,14 @@ void protx_register_fund_help()
 {
     throw std::runtime_error(
             "protx register_fund \"collateralAddress\" \"ipAndPort\" \"ownerAddress\" \"operatorPubKey\" \"votingAddress\" operatorReward \"payoutAddress\" ( \"fundAddress\" )\n"
-            "\nCreates, funds and sends a ProTx to the network. The resulting transaction will move 1000 Thought\n"
+            "\nCreates, funds and sends a ProTx to the network. The resulting transaction will move 314000 Thought\n"
             "to the address specified by collateralAddress and will then function as the collateral of your\n"
             "masternode.\n"
             "A few of the limitations you see in the arguments are temporary and might be lifted after DIP3\n"
             "is fully deployed.\n"
             "\nArguments:\n"
             "1. \"collateralAddress\"   (string, required) The thought address to send the collateral to.\n"
-            "                         Must be a P2PKH address.\n"
+            "                         Must be a P2PKH address or (post-H_185) a P2PQH Bech32m address.\n"
             "2. \"ipAndPort\"           (string, required) IP and port in the form \"IP:PORT\".\n"
             "                         Must be unique on the network. Can be set to 0, which will require a ProUpServTx afterwards.\n"
             "3. \"ownerAddress\"        (string, required) The owner key used for payee updates and proposal voting.\n"
@@ -324,7 +324,7 @@ UniValue protx_register(const JSONRPCRequest& request)
 
     size_t paramIdx = 1;
 
-    CAmount collateralAmount = 1000 * COIN;
+    CAmount collateralAmount = 314000 * COIN;
 
     CMutableTransaction tx;
     tx.nVersion = 3;
