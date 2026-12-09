@@ -162,9 +162,14 @@ def main():
         assert rpc(thoughtcli_185, dirs[2], ports_rpc[2], "getblockcount") == 1
         print(f"[STAGE 1 PASS] Pre-spork peering verified: Node A connected to versions {vers}, all synced to block 1")
 
-        # Verify SPORK_25 is OFF (4070908800)
+        # Verify SPORK_25 and SPORK_26 are OFF (4070908800)
         sporks = rpc(thoughtcli_185, dirs[0], ports_rpc[0], "spork", "show")
-        assert sporks["SPORK_25_V185_ACTIVATION_HEIGHT"] == 4070908800, f"Unexpected spork default: {sporks}"
+        assert sporks["SPORK_25_V185_ACTIVATION_HEIGHT"] == 4070908800, f"Unexpected SPORK_25 default: {sporks}"
+        assert sporks["SPORK_26_PQC_CUTOFF_HEIGHT"] == 4070908800, f"Unexpected SPORK_26 default: {sporks}"
+
+        # Verify SPORK_26 CANNOT be enabled before SPORK_25 is enabled!
+        rc_s26, err_s26 = rpc_expect_fail(thoughtcli_185, dirs[0], ports_rpc[0], "spork", "SPORK_26_PQC_CUTOFF_HEIGHT", 200)
+        assert rc_s26 != 0 and "spork_25" in err_s26.lower(), f"Expected SPORK_26 pre-SPORK_25 reject, got rc={rc_s26} err={err_s26}"
 
         # Mine 104 more pre-spork blocks on Node A (total 105: matures premine coinbase, still < 150 nPQCHeight & < 2020 CuckooV2)
         rpc(thoughtcli_185, dirs[0], ports_rpc[0], "generate", 104)
@@ -233,7 +238,8 @@ def main():
         print("[STAGE 4 PASS] Fork activated at 107 via SPORK_25; 18.5 Node B synced to 108; 18.4 & simulated 19.2 peers evicted/rejected!")
 
         # Stage 5: Post-spork P2PQH send + spend + exportpqsnapshot across 18.5 nodes
-        txid_pq = rpc(thoughtcli_185, dirs[0], ports_rpc[0], "sendtoaddress", pq_addr, "50.0")
+        pq_addr_b = rpc(thoughtcli_185, dirs[1], ports_rpc[1], "getnewpqaddress", "slh-dsa-sha2-128s")
+        txid_pq = rpc(thoughtcli_185, dirs[0], ports_rpc[0], "sendtoaddress", pq_addr_b, "50.0")
         rpc(thoughtcli_185, dirs[0], ports_rpc[0], "generate", 1)  # 109
         for _ in range(20):
             if rpc(thoughtcli_185, dirs[1], ports_rpc[1], "getblockcount") == 109:
@@ -242,9 +248,53 @@ def main():
         assert rpc(thoughtcli_185, dirs[1], ports_rpc[1], "getblockcount") == 109
         snap = rpc(thoughtcli_185, dirs[0], ports_rpc[0], "exportpqsnapshot", "true")
         assert snap["p2pqh_amount_sats"] == 50 * 100000000, f"Unexpected snap: {snap}"
+        assert snap["pqc_window_open"] is True and snap["pqc_window_closed"] is False
         print(f"[STAGE 5 PASS] Post-spork P2PQH tx ({txid_pq[:16]}...) synced to Node B & verified in exportpqsnapshot ({snap['p2pqh_amount']} THT)")
 
-        print("ALL 5/5 SPORK V185 + 18.4/19.2 EVICTION REGTEST STAGES PASSED!")
+        # Stage 6: SPORK_26_PQC_CUTOFF_HEIGHT closes PQC conversion window cleanly
+        cutoff_h = 111  # current tip is 109 -> block 110 still open, block 111+ closed
+        rpc(thoughtcli_185, dirs[0], ports_rpc[0], "spork", "SPORK_26_PQC_CUTOFF_HEIGHT", cutoff_h)
+        for _ in range(30):
+            sb2 = rpc(thoughtcli_185, dirs[1], ports_rpc[1], "spork", "show")
+            if sb2.get("SPORK_26_PQC_CUTOFF_HEIGHT") == cutoff_h:
+                break
+            time.sleep(0.5)
+        assert rpc(thoughtcli_185, dirs[1], ports_rpc[1], "spork", "show")["SPORK_26_PQC_CUTOFF_HEIGHT"] == cutoff_h
+
+        # At tip=109, next block is 110 < 111 -> conversion still OPEN
+        txid_last = rpc(thoughtcli_185, dirs[0], ports_rpc[0], "sendtoaddress", pq_addr_b, "10.0")
+        rpc(thoughtcli_185, dirs[0], ports_rpc[0], "generate", 1)  # height 110
+        for _ in range(20):
+            if rpc(thoughtcli_185, dirs[1], ports_rpc[1], "getblockcount") == 110:
+                break
+            time.sleep(0.5)
+        assert rpc(thoughtcli_185, dirs[1], ports_rpc[1], "getblockcount") == 110
+        snap_110 = rpc(thoughtcli_185, dirs[0], ports_rpc[0], "exportpqsnapshot", "false")
+        assert snap_110["p2pqh_amount_sats"] == 60 * 100000000, f"Expected 60 THT P2PQH at block 110, got {snap_110}"
+        assert snap_110["pqc_window_open"] is True and snap_110["blocks_remaining"] == 1
+
+        # Now tip=110 -> next block is 111 == cutoff_h -> new Legacy->PQC conversion MUST BE REJECTED!
+        pq_addr2 = rpc(thoughtcli_185, dirs[1], ports_rpc[1], "getnewpqaddress", "ml-dsa-65")
+        rc_closed, err_closed = rpc_expect_fail(thoughtcli_185, dirs[0], ports_rpc[0], "sendtoaddress", pq_addr2, "5.0")
+        assert rc_closed != 0 and "window-closed" in err_closed.lower(), f"Expected PQC window closed reject, got rc={rc_closed} err={err_closed}"
+
+        # Legacy->Legacy tx still works normally at cutoff block 111, and snapshot remains sealed at 60 THT!
+        leg_addr = rpc(thoughtcli_185, dirs[0], ports_rpc[0], "getnewaddress")
+        rpc(thoughtcli_185, dirs[0], ports_rpc[0], "sendtoaddress", leg_addr, "1.0")
+        rpc(thoughtcli_185, dirs[0], ports_rpc[0], "generate", 1)  # height 111
+        for _ in range(20):
+            if rpc(thoughtcli_185, dirs[1], ports_rpc[1], "getblockcount") == 111:
+                break
+            time.sleep(0.5)
+        assert rpc(thoughtcli_185, dirs[1], ports_rpc[1], "getblockcount") == 111
+
+        snap_closed = rpc(thoughtcli_185, dirs[0], ports_rpc[0], "exportpqsnapshot", "false")
+        assert snap_closed["pqc_cutoff_height"] == cutoff_h
+        assert snap_closed["pqc_window_open"] is False and snap_closed["pqc_window_closed"] is True
+        assert snap_closed["p2pqh_amount_sats"] == 60 * 100000000
+        print(f"[STAGE 6 PASS] SPORK_26={cutoff_h} closed PQC conversion at height 111 (block 110 sealed at 60 THT, post-cutoff P2PQH rejected, legacy txs continue)")
+
+        print("ALL 6/6 SPORK V185 + SPORK_26 WINDOW-CLOSE + 18.4/19.2 EVICTION REGTEST STAGES PASSED!")
     finally:
         for i in range(3):
             try:

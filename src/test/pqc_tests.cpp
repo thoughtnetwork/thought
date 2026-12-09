@@ -118,9 +118,9 @@ BOOST_AUTO_TEST_CASE(pqc_slhdsa_sha2_128s_deterministic_vectors)
     BOOST_CHECK(!pqc::Verify(pqc::SCHEME_SLH_DSA_SHA2_128S, &pk[0], pk.size(), (const unsigned char*)bad_msg, strlen(bad_msg), &sig[0], sig.size()));
 }
 
-BOOST_AUTO_TEST_CASE(pqc_account_id_matches_nuance_crypto)
+BOOST_AUTO_TEST_CASE(pqc_account_id_canonical_hash)
 {
-    // Exact parity with nuance-crypto::tests::v01_thought185_p2pqh_account_id_and_slh_dsa_size_bound
+    // Canonical P2PQH hash = SHA256(u8(scheme_id) || pk_bytes)
     unsigned char pk[32];
     for (int i = 0; i < 32; ++i) pk[i] = (unsigned char)i;
 

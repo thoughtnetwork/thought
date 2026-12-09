@@ -157,6 +157,13 @@ void WalletFrame::gotoVerifyMessageTab(QString addr)
         walletView->gotoVerifyMessageTab(addr);
 }
 
+void WalletFrame::gotoPQCMigrateDialog()
+{
+    WalletView *walletView = currentWalletView();
+    if (walletView)
+        walletView->gotoPQCMigrateDialog();
+}
+
 void WalletFrame::encryptWallet(bool status)
 {
     WalletView *walletView = currentWalletView();

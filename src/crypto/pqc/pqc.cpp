@@ -15,8 +15,8 @@ namespace pqc {
 
 namespace {
 
-static const unsigned char HKDF_SALT[] = "thought-nuance-pqc-v1";
-static const size_t HKDF_SALT_LEN = sizeof(HKDF_SALT) - 1; // 21 bytes
+static const unsigned char HKDF_SALT[] = "thought-pqc-v1";
+static const size_t HKDF_SALT_LEN = sizeof(HKDF_SALT) - 1; // 14 bytes
 
 static void WriteBE32Local(unsigned char* p, uint32_t v)
 {
@@ -104,19 +104,19 @@ static void ComputeMerkleRange(const std::vector<std::vector<unsigned char> >& l
                                unsigned char out[32])
 {
     if (count == 0) {
-        HashWithDomain("nuance/merkle/empty", NULL, 0, out);
+        HashWithDomain("thought/pqc/merkle/empty", NULL, 0, out);
         return;
     }
     if (count == 1) {
         const std::vector<unsigned char>& leaf = leaves[start];
-        HashWithDomain("nuance/merkle/leaf", leaf.empty() ? NULL : &leaf[0], leaf.size(), out);
+        HashWithDomain("thought/pqc/merkle/leaf", leaf.empty() ? NULL : &leaf[0], leaf.size(), out);
         return;
     }
     size_t k = LargestPowerOfTwoLessThan(count);
     unsigned char buf[64];
     ComputeMerkleRange(leaves, start, k, buf);
     ComputeMerkleRange(leaves, start + k, count - k, buf + 32);
-    HashWithDomain("nuance/merkle/node", buf, sizeof(buf), out);
+    HashWithDomain("thought/pqc/merkle/node", buf, sizeof(buf), out);
 }
 
 } // namespace

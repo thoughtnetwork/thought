@@ -3435,10 +3435,17 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletT
         }
         nValue += recipient.nAmount;
 
-        if (recipient.scriptPubKey.IsPayToPQPubKeyHash() && chainActive.Height() + 1 < GetPQCActivationHeight(Params().GetConsensus()))
+        if (recipient.scriptPubKey.IsPayToPQPubKeyHash())
         {
-            strFailReason = _("PQC (P2PQH) outputs are not active yet (bad-txns-pqc-not-active)");
-            return false;
+            const int nNextHeight = chainActive.Height() + 1;
+            if (nNextHeight < GetPQCActivationHeight(Params().GetConsensus())) {
+                strFailReason = _("PQC (P2PQH) outputs are not active yet (bad-txns-pqc-not-active)");
+                return false;
+            }
+            if (!IsPQCConversionOpen(nNextHeight, Params().GetConsensus())) {
+                strFailReason = _("PQC (P2PQH) conversion window is closed by SPORK_26 (bad-txns-pqc-window-closed)");
+                return false;
+            }
         }
         if (recipient.fSubtractFeeFromAmount)
             nSubtractFeeFromAmount++;

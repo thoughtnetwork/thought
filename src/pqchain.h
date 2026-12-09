@@ -17,7 +17,7 @@
 #include <vector>
 
 /**
- * Single 32-byte master seed for deterministic Thought v0.18.5 / Nuance PQC key derivation
+ * Single 32-byte master seed for deterministic Thought v0.18.5 PQC key derivation
  * (RFC 5869 HKDF-SHA256, docs/PQC_SPEC.md Section 3).
  * Stored in BDB under "pqseed" (plaintext) or "cpqseed" (AES-256-CBC encrypted using wallet vMasterKey).
  */

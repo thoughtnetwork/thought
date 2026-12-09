@@ -36,6 +36,7 @@
 #include <boost/thread/thread.hpp> // boost::thread::interrupt
 
 #include <fstream>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <condition_variable>
@@ -1100,8 +1101,8 @@ UniValue exportpqsnapshot(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() > 2)
         throw std::runtime_error(
             "exportpqsnapshot ( include_entries \"output_path\" )\n"
-            "\nScans the current UTXO set and exports a deterministic P2PQH migration snapshot\n"
-            "with canonical 42-byte leaves and an RFC 9162 SHA-256 Merkle root aligned with Nuance.\n"
+            "\nScans the current UTXO set and exports a deterministic P2PQH state snapshot\n"
+            "with canonical 42-byte leaves and a domain-separated RFC 9162 SHA-256 Merkle root.\n"
             "\nArguments:\n"
             "1. include_entries  (boolean, optional, default=false) Include full sorted entries array in RPC response.\n"
             "2. \"output_path\"    (string, optional) Write full snapshot JSON (including entries) atomically to file.\n"
@@ -1113,6 +1114,11 @@ UniValue exportpqsnapshot(const JSONRPCRequest& request)
             "  \"bestblock\": \"hex\",\n"
             "  \"block_time\": t,\n"
             "  \"mediantime\": t,\n"
+            "  \"v185_activation_height\": n, (numeric) SPORK_25 activation height (0 if unset)\n"
+            "  \"pqc_cutoff_height\": n,      (numeric) SPORK_26 PQC window cutoff height (0 if unset)\n"
+            "  \"pqc_window_open\": bool,     (boolean) true if PQC conversion is currently open\n"
+            "  \"pqc_window_closed\": bool,   (boolean) true if SPORK_26 cutoff height has been reached\n"
+            "  \"blocks_remaining\": n,       (numeric) blocks until SPORK_26 cutoff (0 if unset or reached)\n"
             "  \"p2pqh_accounts\": n,\n"
             "  \"p2pqh_utxos\": n,\n"
             "  \"p2pqh_amount_sats\": n,\n"
@@ -1244,6 +1250,14 @@ UniValue exportpqsnapshot(const JSONRPCRequest& request)
     unsigned char root[32];
     pqc::ComputeRFC9162MerkleRoot(vLeaves, root);
 
+    const int nActivationHeight = GetPQCActivationHeight(Params().GetConsensus());
+    const int nCutoffHeight = GetPQCCutoffHeight(Params().GetConsensus());
+    const bool fWindowOpen = IsPQCConversionOpen(nHeight, Params().GetConsensus());
+    const bool fWindowClosed = (nCutoffHeight < std::numeric_limits<int>::max() && nHeight >= nCutoffHeight);
+    const int64_t nBlocksRemaining = (nCutoffHeight < std::numeric_limits<int>::max() && nCutoffHeight > nHeight)
+                                         ? static_cast<int64_t>(nCutoffHeight - nHeight)
+                                         : 0;
+
     UniValue ret(UniValue::VOBJ);
     ret.push_back(Pair("format_version", 1));
     ret.push_back(Pair("network", Params().NetworkIDString()));
@@ -1251,6 +1265,11 @@ UniValue exportpqsnapshot(const JSONRPCRequest& request)
     ret.push_back(Pair("bestblock", hashBlock.GetHex()));
     ret.push_back(Pair("block_time", nBlockTime));
     ret.push_back(Pair("mediantime", nMedianTimePast));
+    ret.push_back(Pair("v185_activation_height", (nActivationHeight < std::numeric_limits<int>::max()) ? (int64_t)nActivationHeight : (int64_t)0));
+    ret.push_back(Pair("pqc_cutoff_height", (nCutoffHeight < std::numeric_limits<int>::max()) ? (int64_t)nCutoffHeight : (int64_t)0));
+    ret.push_back(Pair("pqc_window_open", fWindowOpen));
+    ret.push_back(Pair("pqc_window_closed", fWindowClosed));
+    ret.push_back(Pair("blocks_remaining", nBlocksRemaining));
     ret.push_back(Pair("p2pqh_accounts", (int64_t)mapPQBalances.size()));
     ret.push_back(Pair("p2pqh_utxos", (int64_t)nPQUtxos));
     ret.push_back(Pair("p2pqh_amount_sats", (int64_t)nPQTotal));

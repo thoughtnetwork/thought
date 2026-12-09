@@ -109,7 +109,7 @@ bool CheckProRegTx(const CTransaction& tx, const CBlockIndex* pindexPrev, CValid
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-key-null");
     }
     const bool fPQCActive = (pindexPrev == nullptr) ||
-                            (pindexPrev->nHeight + 1 >= GetPQCActivationHeight(Params().GetConsensus()));
+                            IsPQCConversionOpen(pindexPrev->nHeight + 1, Params().GetConsensus());
     if (!ptx.scriptPayout.IsPayToPublicKeyHash() && !ptx.scriptPayout.IsPayToScriptHash() &&
         !(fPQCActive && ptx.scriptPayout.IsPayToPQPubKeyHash())) {
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-payee");
@@ -252,7 +252,7 @@ bool CheckProUpServTx(const CTransaction& tx, const CBlockIndex* pindexPrev, CVa
                 // don't allow to set operator reward payee in case no operatorReward was set
                 return state.DoS(10, false, REJECT_INVALID, "bad-protx-operator-payee");
             }
-            const bool fPQCActiveOp = (pindexPrev->nHeight + 1 >= GetPQCActivationHeight(Params().GetConsensus()));
+            const bool fPQCActiveOp = IsPQCConversionOpen(pindexPrev->nHeight + 1, Params().GetConsensus());
             if (!ptx.scriptOperatorPayout.IsPayToPublicKeyHash() && !ptx.scriptOperatorPayout.IsPayToScriptHash() &&
                 !(fPQCActiveOp && ptx.scriptOperatorPayout.IsPayToPQPubKeyHash())) {
                 return state.DoS(10, false, REJECT_INVALID, "bad-protx-operator-payee");
@@ -293,7 +293,7 @@ bool CheckProUpRegTx(const CTransaction& tx, const CBlockIndex* pindexPrev, CVal
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-key-null");
     }
     const bool fPQCActive = (pindexPrev == nullptr) ||
-                            (pindexPrev->nHeight + 1 >= GetPQCActivationHeight(Params().GetConsensus()));
+                            IsPQCConversionOpen(pindexPrev->nHeight + 1, Params().GetConsensus());
     if (!ptx.scriptPayout.IsPayToPublicKeyHash() && !ptx.scriptPayout.IsPayToScriptHash() &&
         !(fPQCActive && ptx.scriptPayout.IsPayToPQPubKeyHash())) {
         return state.DoS(10, false, REJECT_INVALID, "bad-protx-payee");

@@ -6,6 +6,7 @@
 
 #include "crypto/pqc/pqc.h"
 #include "base58.h"
+#include "chainparams.h"
 #include "clientversion.h"
 #include "init.h"
 #include "net.h"
@@ -24,6 +25,7 @@
 #include "masternode-sync.h"
 #include "spork.h"
 
+#include <limits>
 #include <stdint.h>
 
 #include <boost/assign/list_of.hpp>
@@ -294,6 +296,36 @@ UniValue spork(const JSONRPCRequest& request)
 
         // SPORK VALUE
         int64_t nValue = request.params[1].get_int64();
+
+        if (nSporkID == SPORK_26_PQC_CUTOFF_HEIGHT && nValue < 4070908800LL) {
+            const int64_t nSpork25 = sporkManager.GetSporkValue(SPORK_25_V185_ACTIVATION_HEIGHT);
+            if (nSpork25 <= 0 || nSpork25 >= 4070908800LL) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                    "Cannot enable SPORK_26_PQC_CUTOFF_HEIGHT before SPORK_25_V185_ACTIVATION_HEIGHT is enabled");
+            }
+            const int nPQCStart = GetPQCActivationHeight(Params().GetConsensus());
+            if (nPQCStart == std::numeric_limits<int>::max()) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                    "Cannot enable SPORK_26_PQC_CUTOFF_HEIGHT before SPORK_25_V185_ACTIVATION_HEIGHT is enabled");
+            }
+            if (nValue <= nPQCStart) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                    strprintf("SPORK_26_PQC_CUTOFF_HEIGHT (%lld) must be greater than PQC activation height (%d)",
+                              (long long)nValue, nPQCStart));
+            }
+            int nTipHeight = 0;
+            {
+                LOCK(cs_main);
+                if (chainActive.Tip()) {
+                    nTipHeight = chainActive.Height();
+                }
+            }
+            if (nValue <= nTipHeight) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                    strprintf("SPORK_26_PQC_CUTOFF_HEIGHT (%lld) must be greater than current chain height (%d)",
+                              (long long)nValue, nTipHeight));
+            }
+        }
 
         //broadcast new spork
         if(sporkManager.UpdateSpork(nSporkID, nValue, *g_connman)){

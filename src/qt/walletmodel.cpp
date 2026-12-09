@@ -14,12 +14,16 @@
 #include "transactiontablemodel.h"
 
 #include "base58.h"
+#include "crypto/pqc/pqc.h"
 #include "keystore.h"
+#include "pqchain.h"
 #include "validation.h"
 #include "net.h" // for g_connman
 #include "sync.h"
 #include "ui_interface.h"
 #include "util.h" // for GetBoolArg
+#include "utilstrencodings.h"
+#include "wallet/coincontrol.h"
 #include "wallet/wallet.h"
 #include "wallet/walletdb.h" // for BackupWallet
 
@@ -786,4 +790,119 @@ bool WalletModel::hdEnabled() const
 int WalletModel::getDefaultConfirmTarget() const
 {
     return nTxConfirmTarget;
+}
+
+void WalletModel::getPQCBalances(CAmount& legacyAvail, int& legacyUtxoCount, CAmount& pqcAvail, int& pqcUtxoCount, CAmount& legacyLocked) const
+{
+    legacyAvail = 0;
+    legacyUtxoCount = 0;
+    pqcAvail = 0;
+    pqcUtxoCount = 0;
+    legacyLocked = 0;
+
+    LOCK2(cs_main, wallet->cs_wallet);
+
+    std::vector<COutput> vCoins;
+    wallet->AvailableCoins(vCoins, true, NULL);
+    for (const COutput& out : vCoins) {
+        if (!out.fSpendable)
+            continue;
+        const CTxOut& txout = out.tx->tx->vout[out.i];
+        uint8_t schemeId = 0;
+        std::vector<unsigned char> pkHash;
+        if (txout.scriptPubKey.IsPayToPQPubKeyHash(schemeId, pkHash)) {
+            pqcAvail += txout.nValue;
+            pqcUtxoCount++;
+        } else {
+            legacyAvail += txout.nValue;
+            legacyUtxoCount++;
+        }
+    }
+
+    std::vector<COutPoint> vLocked;
+    wallet->ListLockedCoins(vLocked);
+    for (const COutPoint& outpt : vLocked) {
+        const CWalletTx* wtx = wallet->GetWalletTx(outpt.hash);
+        if (!wtx || outpt.n >= wtx->tx->vout.size())
+            continue;
+        if (wallet->IsSpent(outpt.hash, outpt.n))
+            continue;
+        const CTxOut& txout = wtx->tx->vout[outpt.n];
+        uint8_t schemeId = 0;
+        std::vector<unsigned char> pkHash;
+        if (!txout.scriptPubKey.IsPayToPQPubKeyHash(schemeId, pkHash)) {
+            legacyLocked += txout.nValue;
+        }
+    }
+}
+
+bool WalletModel::getPQMasterSeedHex(QString& hexSeedOut, uint32_t& nextSlhIdx, uint32_t& nextMlIdx, QString& errOut)
+{
+    LOCK2(cs_main, wallet->cs_wallet);
+    if (wallet->IsLocked()) {
+        errOut = tr("Wallet is locked. Please unlock the wallet first.");
+        return false;
+    }
+    if (!wallet->EnsurePQMasterSeed()) {
+        errOut = tr("Failed to initialize Post-Quantum master seed.");
+        return false;
+    }
+    SecureVector plainSeed;
+    CPQMasterSeed meta;
+    if (!wallet->GetPQMasterSeedPlain(plainSeed, meta)) {
+        errOut = tr("Failed to decrypt Post-Quantum master seed.");
+        return false;
+    }
+    std::string hex = HexStr(plainSeed.begin(), plainSeed.end());
+    memory_cleanse(&plainSeed[0], plainSeed.size());
+
+    hexSeedOut = QString::fromStdString(hex);
+    nextSlhIdx = meta.nExternalSLHDSA;
+    nextMlIdx = meta.nExternalMLDSA;
+    return true;
+}
+
+bool WalletModel::getNewPQAddress(uint8_t schemeId, const QString& label, QString& addrOut, QString& errOut)
+{
+    LOCK2(cs_main, wallet->cs_wallet);
+    if (wallet->IsLocked()) {
+        errOut = tr("Wallet is locked. Please unlock the wallet first.");
+        return false;
+    }
+    CPQKeyID pqID;
+    CPQKeyMeta meta;
+    if (!wallet->DeriveNewPQAddress(schemeId, 0, pqID, meta)) {
+        errOut = tr("Failed to derive new Post-Quantum address.");
+        return false;
+    }
+    wallet->SetAddressBook(pqID, label.toStdString(), "receive");
+    addrOut = QString::fromStdString(CThoughtAddress(pqID).ToString());
+    return true;
+}
+
+void WalletModel::collectLegacyCoins(CCoinControl& coinControl, CAmount& totalSelectedOut, int& selectedCountOut, int& totalLegacyCountOut, int maxInputs) const
+{
+    totalSelectedOut = 0;
+    selectedCountOut = 0;
+    totalLegacyCountOut = 0;
+    coinControl.UnSelectAll();
+
+    LOCK2(cs_main, wallet->cs_wallet);
+    std::vector<COutput> vCoins;
+    wallet->AvailableCoins(vCoins, true, NULL);
+    for (const COutput& out : vCoins) {
+        if (!out.fSpendable)
+            continue;
+        const CTxOut& txout = out.tx->tx->vout[out.i];
+        uint8_t schemeId = 0;
+        std::vector<unsigned char> pkHash;
+        if (txout.scriptPubKey.IsPayToPQPubKeyHash(schemeId, pkHash))
+            continue;
+        totalLegacyCountOut++;
+        if (selectedCountOut < maxInputs) {
+            coinControl.Select(COutPoint(out.tx->GetHash(), out.i));
+            totalSelectedOut += txout.nValue;
+            selectedCountOut++;
+        }
+    }
 }

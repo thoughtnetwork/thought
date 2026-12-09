@@ -33,6 +33,7 @@ std::map<int, int64_t> mapSporkDefaults = {
     {SPORK_16_INSTANTSEND_AUTOLOCKS,         4070908800ULL},   // OFF
     {SPORK_17_QUORUM_DKG_ENABLED,            4070908800ULL},   // OFF
     {SPORK_25_V185_ACTIVATION_HEIGHT,        4070908800ULL},   // OFF (height-valued: set to target block height to activate v0.18.5)
+    {SPORK_26_PQC_CUTOFF_HEIGHT,             4070908800ULL},   // OFF (height-valued: closes PQC conversion window at target block height; requires SPORK_25)
 };
 
 bool CSporkManager::SporkValueIsActive(int nSporkID, int64_t &nActiveValueRet) const
@@ -243,6 +244,17 @@ void CSporkManager::ExecuteSpork(int nSporkID, int nValue)
 
 bool CSporkManager::UpdateSpork(int nSporkID, int64_t nValue, CConnman& connman)
 {
+    if (nSporkID == SPORK_26_PQC_CUTOFF_HEIGHT && nValue < 4070908800LL) {
+        const int64_t nSpork25 = GetSporkValue(SPORK_25_V185_ACTIVATION_HEIGHT);
+        const int nPQCStart = GetPQCActivationHeight(Params().GetConsensus());
+        if (nSpork25 <= 0 || nSpork25 >= 4070908800LL ||
+            nPQCStart == std::numeric_limits<int>::max() || nValue <= nPQCStart) {
+            LogPrintf("CSporkManager::UpdateSpork -- ERROR: SPORK_26_PQC_CUTOFF_HEIGHT requires SPORK_25 enabled and cutoff (%lld) > activation height (%d)\n",
+                      (long long)nValue, nPQCStart);
+            return false;
+        }
+    }
+
     CSporkMessage spork = CSporkMessage(nSporkID, nValue, GetAdjustedTime());
 
     bool fSpork6IsActive = IsSporkActive(SPORK_6_NEW_SIGS);
@@ -317,6 +329,7 @@ int CSporkManager::GetSporkIDByName(const std::string& strName)
     if (strName == "SPORK_16_INSTANTSEND_AUTOLOCKS")            return SPORK_16_INSTANTSEND_AUTOLOCKS;
     if (strName == "SPORK_17_QUORUM_DKG_ENABLED")               return SPORK_17_QUORUM_DKG_ENABLED;
     if (strName == "SPORK_25_V185_ACTIVATION_HEIGHT")           return SPORK_25_V185_ACTIVATION_HEIGHT;
+    if (strName == "SPORK_26_PQC_CUTOFF_HEIGHT")                return SPORK_26_PQC_CUTOFF_HEIGHT;
 
     LogPrint("spork", "CSporkManager::GetSporkIDByName -- Unknown Spork name '%s'\n", strName);
     return -1;
@@ -338,6 +351,7 @@ std::string CSporkManager::GetSporkNameByID(int nSporkID)
         case SPORK_16_INSTANTSEND_AUTOLOCKS:            return "SPORK_16_INSTANTSEND_AUTOLOCKS";
         case SPORK_17_QUORUM_DKG_ENABLED:               return "SPORK_17_QUORUM_DKG_ENABLED";
         case SPORK_25_V185_ACTIVATION_HEIGHT:           return "SPORK_25_V185_ACTIVATION_HEIGHT";
+        case SPORK_26_PQC_CUTOFF_HEIGHT:                return "SPORK_26_PQC_CUTOFF_HEIGHT";
         default:
             LogPrint("spork", "CSporkManager::GetSporkNameByID -- Unknown Spork ID %d\n", nSporkID);
             return "Unknown";
@@ -366,6 +380,33 @@ int GetPQCActivationHeight(const Consensus::Params& params)
         }
     }
     return nHeight;
+}
+
+int GetPQCCutoffHeight(const Consensus::Params& params)
+{
+    const int64_t nSpork25 = sporkManager.GetSporkValue(SPORK_25_V185_ACTIVATION_HEIGHT);
+    if (nSpork25 <= 0 || nSpork25 >= 4070908800LL) {
+        return std::numeric_limits<int>::max();
+    }
+    const int nPQCStart = GetPQCActivationHeight(params);
+    if (nPQCStart == std::numeric_limits<int>::max()) {
+        return std::numeric_limits<int>::max();
+    }
+    const int64_t nSporkCutoff = sporkManager.GetSporkValue(SPORK_26_PQC_CUTOFF_HEIGHT);
+    if (nSporkCutoff > nPQCStart && nSporkCutoff < std::numeric_limits<int>::max()) {
+        return static_cast<int>(nSporkCutoff);
+    }
+    return std::numeric_limits<int>::max();
+}
+
+bool IsPQCConversionOpen(int nHeight, const Consensus::Params& params)
+{
+    const int nStart = GetPQCActivationHeight(params);
+    if (nHeight < nStart) {
+        return false;
+    }
+    const int nCutoff = GetPQCCutoffHeight(params);
+    return nHeight < nCutoff;
 }
 
 void DisconnectPre185Peers(CConnman& connman)

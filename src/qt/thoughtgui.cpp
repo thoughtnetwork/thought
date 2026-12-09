@@ -109,6 +109,7 @@ ThoughtGUI::ThoughtGUI(const PlatformStyle *_platformStyle, const NetworkStyle *
     usedReceivingAddressesAction(0),
     signMessageAction(0),
     verifyMessageAction(0),
+    pqcMigrateAction(0),
     aboutAction(0),
     receiveCoinsAction(0),
     receiveCoinsMenuAction(0),
@@ -410,6 +411,9 @@ void ThoughtGUI::createActions()
     signMessageAction->setStatusTip(tr("Sign messages with your Thought addresses to prove you own them"));
     verifyMessageAction = new QAction(QIcon(":/icons/" + theme + "/transaction_0"), tr("&Verify message..."), this);
     verifyMessageAction->setStatusTip(tr("Verify messages to ensure they were signed with specified Thought addresses"));
+    pqcMigrateAction = new QAction(QIcon(":/icons/" + theme + "/key"), tr("Migrate to &PQC..."), this);
+    pqcMigrateAction->setStatusTip(tr("Back up your Post-Quantum master seed and migrate legacy coins to P2PQH"));
+    pqcMigrateAction->setToolTip(pqcMigrateAction->statusTip());
 
     openInfoAction = new QAction(QApplication::style()->standardIcon(QStyle::SP_MessageBoxInformation), tr("&Information"), this);
     openInfoAction->setStatusTip(tr("Show diagnostic information"));
@@ -486,6 +490,8 @@ void ThoughtGUI::createActions()
         connect(lockWalletAction, SIGNAL(triggered()), walletFrame, SLOT(lockWallet()));
         connect(signMessageAction, SIGNAL(triggered()), this, SLOT(gotoSignMessageTab()));
         connect(verifyMessageAction, SIGNAL(triggered()), this, SLOT(gotoVerifyMessageTab()));
+        connect(pqcMigrateAction, SIGNAL(triggered()), this, SLOT(showNormalIfMinimized()));
+        connect(pqcMigrateAction, SIGNAL(triggered()), this, SLOT(gotoPQCMigrateDialog()));
         connect(usedSendingAddressesAction, SIGNAL(triggered()), walletFrame, SLOT(usedSendingAddresses()));
         connect(usedReceivingAddressesAction, SIGNAL(triggered()), walletFrame, SLOT(usedReceivingAddresses()));
         connect(openAction, SIGNAL(triggered()), this, SLOT(openClicked()));
@@ -515,6 +521,7 @@ void ThoughtGUI::createMenuBar()
     {
         file->addAction(openAction);
         file->addAction(backupWalletAction);
+        file->addAction(pqcMigrateAction);
         file->addAction(signMessageAction);
         file->addAction(verifyMessageAction);
         file->addSeparator();
@@ -573,6 +580,8 @@ void ThoughtGUI::createToolBars()
         {
             toolbar->addAction(masternodeAction);
         }
+        toolbar->addSeparator();
+        toolbar->addAction(pqcMigrateAction);
         toolbar->setMovable(false); // remove unused icon in upper left corner
         overviewAction->setChecked(true);
 
@@ -726,6 +735,7 @@ void ThoughtGUI::setWalletActionsEnabled(bool enabled)
     changePassphraseAction->setEnabled(enabled);
     signMessageAction->setEnabled(enabled);
     verifyMessageAction->setEnabled(enabled);
+    pqcMigrateAction->setEnabled(enabled);
     usedSendingAddressesAction->setEnabled(enabled);
     usedReceivingAddressesAction->setEnabled(enabled);
     openAction->setEnabled(enabled);
@@ -916,6 +926,11 @@ void ThoughtGUI::gotoSignMessageTab(QString addr)
 void ThoughtGUI::gotoVerifyMessageTab(QString addr)
 {
     if (walletFrame) walletFrame->gotoVerifyMessageTab(addr);
+}
+
+void ThoughtGUI::gotoPQCMigrateDialog()
+{
+    if (walletFrame) walletFrame->gotoPQCMigrateDialog();
 }
 #endif // ENABLE_WALLET
 

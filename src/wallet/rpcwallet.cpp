@@ -185,7 +185,7 @@ UniValue dumppqseed(const JSONRPCRequest& request)
     if (request.fHelp || request.params.size() != 0)
         throw std::runtime_error(
             "dumppqseed\n"
-            "\nReturns the 32-byte PQC master seed (hex) and derivation counters for backup and Nuance wallet recovery.\n"
+            "\nReturns the 32-byte PQC master seed (hex) and derivation counters for offline PQC wallet backup and recovery.\n"
             "Requires an unlocked wallet.\n"
             "\nResult:\n"
             "{\n"

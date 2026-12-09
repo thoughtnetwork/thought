@@ -30,9 +30,10 @@ static const int SPORK_15_DETERMINISTIC_MNS_ENABLED                     = 10014;
 static const int SPORK_16_INSTANTSEND_AUTOLOCKS                         = 10015;
 static const int SPORK_17_QUORUM_DKG_ENABLED                            = 10016;
 static const int SPORK_25_V185_ACTIVATION_HEIGHT                        = 10024;
+static const int SPORK_26_PQC_CUTOFF_HEIGHT                             = 10025;
 
 static const int SPORK_START                                            = SPORK_2_INSTANTSEND_ENABLED;
-static const int SPORK_END                                              = SPORK_25_V185_ACTIVATION_HEIGHT;
+static const int SPORK_END                                              = SPORK_26_PQC_CUTOFF_HEIGHT;
 
 namespace Consensus { struct Params; }
 
@@ -41,6 +42,13 @@ int GetV185ActivationHeight(const Consensus::Params& params);
 
 //! Effective v0.18.5 P2PQH activation height (spork-gated or chainparams fallback).
 int GetPQCActivationHeight(const Consensus::Params& params);
+
+//! Effective PQC conversion window close height (SPORK_26_PQC_CUTOFF_HEIGHT).
+//! Returns INT_MAX when disabled or when SPORK_25_V185_ACTIVATION_HEIGHT is not enabled.
+int GetPQCCutoffHeight(const Consensus::Params& params);
+
+//! Returns true if PQC conversion (creating new P2PQH outputs) is open at nHeight.
+bool IsPQCConversionOpen(int nHeight, const Consensus::Params& params);
 
 //! Disconnect already-connected peers that do not advertise v0.18.5 (NODE_PQC_185 + proto >= 70185).
 void DisconnectPre185Peers(CConnman& connman);

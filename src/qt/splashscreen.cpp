@@ -227,7 +227,11 @@ void SplashScreen::closeEvent(QCloseEvent *event)
 
 void SplashScreen::mousePressEvent(QMouseEvent *event)
 {
+#if QT_VERSION >= QT_VERSION_CHECK(5, 15, 0)
     shouldMove = !this->windowHandle()->startSystemMove();
+#else
+    shouldMove = true;
+#endif
     mousePressPos = event->globalPos();
     windowPressPos = this->pos();
 }

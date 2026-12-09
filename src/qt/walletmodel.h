@@ -225,6 +225,12 @@ public:
 
     int getDefaultConfirmTarget() const;
 
+    // v0.18.5 Post-Quantum (P2PQH) migration helpers
+    void getPQCBalances(CAmount& legacyAvail, int& legacyUtxoCount, CAmount& pqcAvail, int& pqcUtxoCount, CAmount& legacyLocked) const;
+    bool getPQMasterSeedHex(QString& hexSeedOut, uint32_t& nextSlhIdx, uint32_t& nextMlIdx, QString& errOut);
+    bool getNewPQAddress(uint8_t schemeId, const QString& label, QString& addrOut, QString& errOut);
+    void collectLegacyCoins(CCoinControl& coinControl, CAmount& totalSelectedOut, int& selectedCountOut, int& totalLegacyCountOut, int maxInputs = 200) const;
+
 private:
     CWallet *wallet;
     bool fHaveWatchOnly;

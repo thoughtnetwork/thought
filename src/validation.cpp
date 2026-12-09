@@ -897,11 +897,18 @@ bool AcceptToMemoryPoolWorker(CTxMemPool& pool, CValidationState& state, const C
 
         // Check against previous transactions
         // This is done last to help prevent CPU exhaustion denial-of-service attacks.
-        const bool fPQCActive = (chainActive.Height() + 1 >= GetPQCActivationHeight(Params().GetConsensus()));
+        const int nNextHeight = chainActive.Height() + 1;
+        const bool fPQCActive = (nNextHeight >= GetPQCActivationHeight(Params().GetConsensus()));
+        const bool fPQCConversionOpen = IsPQCConversionOpen(nNextHeight, Params().GetConsensus());
         if (!fPQCActive) {
             BOOST_FOREACH(const CTxOut& txout, tx.vout) {
                 if (txout.scriptPubKey.IsPayToPQPubKeyHash())
                     return state.Invalid(false, REJECT_NONSTANDARD, "bad-txns-pqc-not-active");
+            }
+        } else if (!fPQCConversionOpen) {
+            BOOST_FOREACH(const CTxOut& txout, tx.vout) {
+                if (txout.scriptPubKey.IsPayToPQPubKeyHash())
+                    return state.Invalid(false, REJECT_NONSTANDARD, "bad-txns-pqc-window-closed");
             }
         }
 
@@ -2170,6 +2177,15 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
 
         if (!tx.IsCoinBase())
         {
+            if (pindex->nHeight >= GetPQCCutoffHeight(chainparams.GetConsensus())) {
+                for (const CTxOut& txout : tx.vout) {
+                    if (txout.scriptPubKey.IsPayToPQPubKeyHash()) {
+                        return state.DoS(100, error("ConnectBlock(): P2PQH conversion window closed by SPORK_26"),
+                                         REJECT_INVALID, "bad-txns-pqc-window-closed");
+                    }
+                }
+            }
+
             if (!view.HaveInputs(tx))
                 return state.DoS(100, error("ConnectBlock(): inputs missing/spent"),
                                  REJECT_INVALID, "bad-txns-inputs-missingorspent");

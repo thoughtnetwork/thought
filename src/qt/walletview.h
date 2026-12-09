@@ -91,6 +91,8 @@ public Q_SLOTS:
     void gotoSignMessageTab(QString addr = "");
     /** Show Sign/Verify Message dialog and switch to verify message tab */
     void gotoVerifyMessageTab(QString addr = "");
+    /** Show Post-Quantum (P2PQH) migration dialog */
+    void gotoPQCMigrateDialog();
 
     /** Show incoming transaction notification for new transactions.
 

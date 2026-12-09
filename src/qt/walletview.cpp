@@ -13,6 +13,7 @@
 #include "optionsmodel.h"
 #include "overviewpage.h"
 #include "platformstyle.h"
+#include "pqcmigratedialog.h"
 #include "receivecoinsdialog.h"
 #include "sendcoinsdialog.h"
 #include "signverifymessagedialog.h"
@@ -268,6 +269,14 @@ void WalletView::gotoVerifyMessageTab(QString addr)
 
     if (!addr.isEmpty())
         signVerifyMessageDialog->setAddress_VM(addr);
+}
+
+void WalletView::gotoPQCMigrateDialog()
+{
+    PQCMigrateDialog *dlg = new PQCMigrateDialog(platformStyle, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setModel(walletModel);
+    dlg->show();
 }
 
 bool WalletView::handlePaymentRequest(const SendCoinsRecipient& recipient)
