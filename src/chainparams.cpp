@@ -207,7 +207,7 @@ public:
         consensus.cuckooGraphSizeV2 = 29;
         consensus.nCuckooV2AsertHalfLife = 1200;
         consensus.nCuckooV2DecayGracePeriod = 600;
-        consensus.nCuckooV2DecayHalfLife = 600;
+        consensus.nCuckooV2DecayHalfLife = 1200;
         consensus.nCuckooV2MaxFutureBlockTime = 600;
         consensus.nPowTargetTimespan = 1.618 * 24 * 60 * 60; // Thought: 1 day
         consensus.nPowTargetSpacing = 1.618 * 60; // Thought: 2.5 minutes
@@ -392,7 +392,7 @@ public:
         consensus.cuckooGraphSizeV2 = 29;
         consensus.nCuckooV2AsertHalfLife = 1200;
         consensus.nCuckooV2DecayGracePeriod = 600;
-        consensus.nCuckooV2DecayHalfLife = 600;
+        consensus.nCuckooV2DecayHalfLife = 1200;
         consensus.nCuckooV2MaxFutureBlockTime = 600;
         consensus.nPowTargetTimespan = 1.618 * 24 * 60 * 60; // Thought: 1 day
         consensus.nPowTargetSpacing = 1.618 * 60; // Thought: 2.5 minutes
@@ -564,7 +564,7 @@ public:
         consensus.cuckooGraphSizeV2 = 29;
         consensus.nCuckooV2AsertHalfLife = 1200;
         consensus.nCuckooV2DecayGracePeriod = 600;
-        consensus.nCuckooV2DecayHalfLife = 600;
+        consensus.nCuckooV2DecayHalfLife = 1200;
         consensus.nCuckooV2MaxFutureBlockTime = 600;
         consensus.nPowTargetTimespan = 24 * 60 * 60; // Thought: 1 day
         consensus.nPowTargetSpacing = 1.618 * 60; // Thought: 2.5 minutes
@@ -729,7 +729,7 @@ public:
         consensus.cuckooGraphSizeV2 = 20; // fast Cuckoo v2 regtest graph size
         consensus.nCuckooV2AsertHalfLife = 1200;
         consensus.nCuckooV2DecayGracePeriod = 600;
-        consensus.nCuckooV2DecayHalfLife = 600;
+        consensus.nCuckooV2DecayHalfLife = 1200;
         consensus.nCuckooV2MaxFutureBlockTime = 600;
         consensus.nPowTargetTimespan = 24 * 60 * 60; // Thought: 1 day
         consensus.nPowTargetSpacing = 2.5 * 60; // Thought: 2.5 minutes

@@ -200,8 +200,8 @@ BOOST_AUTO_TEST_CASE(asert_retarget_and_live_time_decay)
     arith_uint256 expectedDecayed2 = hardTarget << 2;
     BOOST_CHECK_EQUAL(decayed2Bits, expectedDecayed2.GetCompact());
 
-    // At extreme stall (dt = 7200s = 11 decay half-lives past grace): clamps cleanly to powLimitV2 (0x2100ffff)
-    cand.nTime = fastChain[1130].nTime + 7200;
+    // At extreme stall (dt = 14400s = 11.5 decay half-lives past grace): clamps cleanly to powLimitV2 (0x2100ffff)
+    cand.nTime = fastChain[1130].nTime + 14400;
     BOOST_CHECK_EQUAL(GetNextWorkRequired(&fastChain[1130], &cand, params), powLimitBits);
 
     // 5. Zero window poisoning: even if block 1131 was rescued at decayed nBits = 0x2100ffff,
@@ -218,6 +218,26 @@ BOOST_AUTO_TEST_CASE(asert_retarget_and_live_time_decay)
     double dNext = GetDifficulty(&tmpIdx);
     double expectedD = std::pow(2.0, 4897.0 / 1200.0); // ~16.92
     BOOST_CHECK_CLOSE(dNext, expectedD, 0.2); // within 0.2% (compact rounding + cubic approx)
+
+    // 6. Timestamp-sawtooth zero-gain invariant (nCuckooV2DecayHalfLife == nCuckooV2AsertHalfLife == 1200s):
+    // Backdating block N by delta (down toward MTP+1) and future-dating block N+1 to now + T_grace (600s)
+    // must yield zero net target easing because ASERT (-delta/1200) and decay (+delta/1200) cancel identically.
+    const uint32_t baseTime = fastChain[1130].nTime;
+    cand.nTime = baseTime + params.nCuckooV2DecayGracePeriod;
+    CBlockIndex baseIdx;
+    baseIdx.nHeight = Params().GetConsensus().CuckooV2ForkBlockHeight;
+    baseIdx.nBits = GetNextWorkRequired(&fastChain[1130], &cand, params);
+    double dHonest = GetDifficulty(&baseIdx);
+    for (uint32_t delta : {200u, 400u, 500u}) {
+        fastChain[1130].nTime = baseTime - delta;
+        cand.nTime = baseTime + params.nCuckooV2DecayGracePeriod; // dt = 600 + delta
+        CBlockIndex sawIdx;
+        sawIdx.nHeight = Params().GetConsensus().CuckooV2ForkBlockHeight;
+        sawIdx.nBits = GetNextWorkRequired(&fastChain[1130], &cand, params);
+        double dSaw = GetDifficulty(&sawIdx);
+        BOOST_CHECK_CLOSE(dSaw, dHonest, 0.05);
+    }
+    fastChain[1130].nTime = baseTime;
 }
 
 BOOST_AUTO_TEST_SUITE_END()
