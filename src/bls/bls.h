@@ -12,6 +12,9 @@
 #include "utilstrencodings.h"
 
 #undef ERROR // chia BLS uses relic, which defines ERROR, which in turn causes win32/win64 builds to print many warnings
+#ifdef err_get_code
+#undef err_get_code // macOS <mach/error.h> defines err_get_code(err), clashing with relic_err.h's err_get_code(void)
+#endif
 #include <chiabls/bls.hpp>
 #include <chiabls/privatekey.hpp>
 #include <chiabls/publickey.hpp>
