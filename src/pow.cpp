@@ -445,7 +445,9 @@ static arith_uint256 ScaleTargetExp2(const arith_uint256& refTarget,
                                      int64_t nHalfLife,
                                      const arith_uint256& bnPowLimit)
 {
-    assert(nHalfLife > 0);
+    if (nHalfLife <= 0) {
+        return bnPowLimit;
+    }
     if (refTarget == 0) {
         return arith_uint256(1);
     }
@@ -521,7 +523,9 @@ unsigned int GetNextWorkRequiredCuckooV2(const CBlockIndex* pindexLast, const CB
     }
 
     const CBlockIndex* pindexAnchor = pindexLast->GetAncestor(nForkHeight);
-    assert(pindexAnchor != nullptr);
+    if (pindexAnchor == nullptr) {
+        return bnPowLimitV2.GetCompact();
+    }
 
     arith_uint256 refTarget;
     refTarget.SetCompact(pindexAnchor->nBits);

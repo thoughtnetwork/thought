@@ -12,6 +12,7 @@
 #include "script/interpreter.h"
 #include "script/standard.h"
 #include "test/test_thought.h"
+#include "txmempool.h"
 #include "utilstrencodings.h"
 
 #include <boost/test/unit_test.hpp>
@@ -366,6 +367,171 @@ BOOST_AUTO_TEST_CASE(pqc_verify_script_ml_dsa_and_slh_dsa)
     ScriptError err = SCRIPT_ERR_UNKNOWN_ERROR;
     BOOST_CHECK(!VerifyScript(CScript(), rogueScript, SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_PQC, TransactionSignatureChecker(&dummyConst, 0, 0), &err));
     BOOST_CHECK_EQUAL(err, SCRIPT_ERR_BAD_OPCODE);
+}
+
+BOOST_AUTO_TEST_CASE(pqc_adversarial_scripts_and_bounds)
+{
+    SelectParams(CBaseChainParams::MAIN);
+    const unsigned int flagsPost = STANDARD_SCRIPT_VERIFY_FLAGS | SCRIPT_VERIFY_PQC;
+
+    // 1. Unknown scheme IDs and malformed scriptPubKey lengths must NEVER match IsPayToPQPubKeyHash
+    std::vector<unsigned char> fakeHash(32, 0xaa);
+    for (uint8_t badScheme : {uint8_t(0x00), uint8_t(0x03), uint8_t(0x7f), uint8_t(0xff)}) {
+        CScript badSpk;
+        badSpk << std::vector<unsigned char>(1, badScheme) << fakeHash << OP_CHECKPQSIG;
+        uint8_t outScheme = 0;
+        std::vector<unsigned char> outHash;
+        BOOST_CHECK(!badSpk.IsPayToPQPubKeyHash());
+        BOOST_CHECK(!badSpk.IsPayToPQPubKeyHash(outScheme, outHash));
+
+        // Attempting to spend an unknown-scheme scriptPubKey falls into EvalScript and fails cleanly
+        CMutableTransaction tx;
+        tx.vin.resize(1);
+        tx.vout.resize(1);
+        CTransaction txConst(tx);
+        ScriptError err = SCRIPT_ERR_UNKNOWN_ERROR;
+        // Consensus flags (without MINIMALDATA): must hit OP_CHECKPQSIG -> SCRIPT_ERR_BAD_OPCODE
+        BOOST_CHECK(!VerifyScript(CScript(), badSpk, SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_PQC, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_BAD_OPCODE);
+        // Standard flags: fails with MINIMALDATA or BAD_OPCODE
+        BOOST_CHECK(!VerifyScript(CScript(), badSpk, flagsPost, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+        BOOST_CHECK(err == SCRIPT_ERR_BAD_OPCODE || err == SCRIPT_ERR_MINIMALDATA);
+    }
+
+    // Wrong hash lengths (31B and 33B)
+    for (size_t badLen : {size_t(0), size_t(31), size_t(33)}) {
+        CScript badSpk;
+        badSpk << std::vector<unsigned char>(1, pqc::SCHEME_SLH_DSA_SHA2_128S) << std::vector<unsigned char>(badLen, 0xbb) << OP_CHECKPQSIG;
+        BOOST_CHECK(!badSpk.IsPayToPQPubKeyHash());
+    }
+
+    // 2. P2PQH embedded inside P2SH redeemScript must be rejected cleanly (cannot bypass fast-path)
+    CPQKeyID validId(pqc::SCHEME_SLH_DSA_SHA2_128S, uint256S("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    CScript validSpk = GetScriptForDestination(validId);
+    CScript p2shSpk = GetScriptForDestination(CScriptID(validSpk));
+    {
+        CMutableTransaction tx;
+        tx.vin.resize(1);
+        tx.vout.resize(1);
+        CTransaction txConst(tx);
+        CScript p2shSig;
+        p2shSig << std::vector<unsigned char>(validSpk.begin(), validSpk.end());
+        ScriptError err = SCRIPT_ERR_UNKNOWN_ERROR;
+        BOOST_CHECK(!VerifyScript(p2shSig, p2shSpk, SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_PQC, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_BAD_OPCODE);
+        BOOST_CHECK(!VerifyScript(p2shSig, p2shSpk, flagsPost, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+        BOOST_CHECK(err == SCRIPT_ERR_BAD_OPCODE || err == SCRIPT_ERR_MINIMALDATA);
+    }
+
+    // 3. Adversarial/truncated/corrupted scriptSigs against a valid P2PQH scriptPubKey
+    CMutableTransaction tx;
+    tx.nVersion = 2;
+    tx.vin.resize(1);
+    tx.vout.resize(1);
+    CTransaction txConst(tx);
+    ScriptError err = SCRIPT_ERR_UNKNOWN_ERROR;
+
+    // Empty scriptSig
+    BOOST_CHECK(!VerifyScript(CScript(), validSpk, flagsPost, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQC_INVALID_SCRIPTSIG);
+
+    // Truncated OP_PUSHDATA1 (no length byte)
+    CScript truncPd1;
+    truncPd1.push_back(OP_PUSHDATA1);
+    BOOST_CHECK(!VerifyScript(truncPd1, validSpk, flagsPost, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQC_INVALID_SCRIPTSIG);
+
+    // Truncated OP_PUSHDATA2 (only 1 length byte)
+    CScript truncPd2;
+    truncPd2.push_back(OP_PUSHDATA2);
+    truncPd2.push_back(0x10);
+    BOOST_CHECK(!VerifyScript(truncPd2, validSpk, flagsPost, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQC_INVALID_SCRIPTSIG);
+
+    // OP_PUSHDATA2 declaring more bytes than present
+    CScript overLenPd2;
+    overLenPd2.push_back(OP_PUSHDATA2);
+    overLenPd2.push_back(0xff);
+    overLenPd2.push_back(0x1f);
+    overLenPd2.push_back(0x00);
+    BOOST_CHECK(!VerifyScript(overLenPd2, validSpk, flagsPost, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQC_INVALID_SCRIPTSIG);
+
+    // Non-minimal OP_PUSHDATA2 for length <= 255
+    CScript nonMinPd2;
+    nonMinPd2.push_back(OP_PUSHDATA2);
+    nonMinPd2.push_back(100);
+    nonMinPd2.push_back(0);
+    std::vector<unsigned char> pad100(100, 0x00);
+    nonMinPd2.insert(nonMinPd2.end(), pad100.begin(), pad100.end());
+    BOOST_CHECK(!VerifyScript(nonMinPd2, validSpk, flagsPost, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_PQC_INVALID_SCRIPTSIG);
+
+    // ScriptSig > MAX_SCRIPT_SIZE (10,000 bytes)
+    std::vector<unsigned char> hugeVec(MAX_SCRIPT_SIZE + 1, 0x00);
+    CScript hugeSig(hugeVec.begin(), hugeVec.end());
+    BOOST_CHECK(!VerifyScript(hugeSig, validSpk, flagsPost, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+    BOOST_CHECK_EQUAL(err, SCRIPT_ERR_SCRIPT_SIZE);
+
+    // Invalid sighash types must fail with SCRIPT_ERR_SIG_HASHTYPE before reaching PQ crypto
+    for (unsigned char badHt : {0x00, 0x04, 0x40, 0x80, 0x84, 0xff}) {
+        std::vector<unsigned char> dummySig(pqc::SLH_DSA_128S_SIG_LEN + 1, 0x11);
+        dummySig.back() = badHt;
+        std::vector<unsigned char> dummyPk(pqc::SLH_DSA_128S_PK_LEN, 0x22);
+        CScript badHtSig;
+        badHtSig << dummySig << dummyPk;
+        BOOST_CHECK(!VerifyScript(badHtSig, validSpk, flagsPost, TransactionSignatureChecker(&txConst, 0, 1000), &err));
+        BOOST_CHECK_EQUAL(err, SCRIPT_ERR_SIG_HASHTYPE);
+    }
+
+    // 4. Direct pqc::Verify NULL / wrong-length / random-garbage resilience
+    unsigned char msg32[32] = {0};
+    std::vector<unsigned char> randPkSlh(pqc::SLH_DSA_128S_PK_LEN, 0x5a);
+    std::vector<unsigned char> randSigSlh(pqc::SLH_DSA_128S_SIG_LEN, 0xa5);
+    std::vector<unsigned char> randPkMl(pqc::ML_DSA_65_PK_LEN, 0x3c);
+    std::vector<unsigned char> randSigMl(pqc::ML_DSA_65_SIG_LEN, 0xc3);
+
+    BOOST_CHECK(!pqc::Verify(pqc::SCHEME_SLH_DSA_SHA2_128S, NULL, 32, msg32, 32, &randSigSlh[0], randSigSlh.size()));
+    BOOST_CHECK(!pqc::Verify(pqc::SCHEME_SLH_DSA_SHA2_128S, &randPkSlh[0], 32, msg32, 32, NULL, randSigSlh.size()));
+    BOOST_CHECK(!pqc::Verify(pqc::SCHEME_SLH_DSA_SHA2_128S, &randPkSlh[0], 31, msg32, 32, &randSigSlh[0], randSigSlh.size()));
+    BOOST_CHECK(!pqc::Verify(pqc::SCHEME_SLH_DSA_SHA2_128S, &randPkSlh[0], 32, msg32, 32, &randSigSlh[0], randSigSlh.size() - 1));
+    BOOST_CHECK(!pqc::Verify(0x03, &randPkSlh[0], 32, msg32, 32, &randSigSlh[0], randSigSlh.size()));
+    BOOST_CHECK(!pqc::Verify(pqc::SCHEME_SLH_DSA_SHA2_128S, &randPkSlh[0], randPkSlh.size(), msg32, 32, &randSigSlh[0], randSigSlh.size()));
+    BOOST_CHECK(!pqc::Verify(pqc::SCHEME_ML_DSA_65, &randPkMl[0], randPkMl.size(), msg32, 32, &randSigMl[0], randSigMl.size()));
+
+    // 5. Bech32m decoder adversarial inputs
+    std::string hrpOut;
+    uint8_t schemeOut = 0;
+    unsigned char hashOut[32];
+    const char* badAddrs[] = {
+        "", "1", "tht1", "tht1qqqqqq",
+        "THT1zqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq", // mixed/invalid
+        "tht1z" "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", // > 90 chars
+        "tht1z\x01\x02\x7f", // control chars
+    };
+    for (const char* s : badAddrs) {
+        BOOST_CHECK(!bech32::DecodeP2PQH(s, hrpOut, schemeOut, hashOut));
+    }
+    BOOST_CHECK(!bech32::DecodeP2PQH("tht1zqqqqqqqq", hrpOut, schemeOut, NULL));
+
+    // 6. TxCreatesPQCOutput predicate check (coinbase exempt, normal P2PQH flagged, legacy clean)
+    CMutableTransaction cbTx;
+    cbTx.vin.resize(1);
+    cbTx.vin[0].prevout.SetNull();
+    cbTx.vout.emplace_back(100 * COIN, validSpk);
+    BOOST_CHECK(!TxCreatesPQCOutput(CTransaction(cbTx)));
+
+    CMutableTransaction regPqTx;
+    regPqTx.vin.resize(1);
+    regPqTx.vin[0].prevout = COutPoint(uint256S("0x11"), 0);
+    regPqTx.vout.emplace_back(100 * COIN, validSpk);
+    BOOST_CHECK(TxCreatesPQCOutput(CTransaction(regPqTx)));
+
+    CMutableTransaction legTx;
+    legTx.vin.resize(1);
+    legTx.vin[0].prevout = COutPoint(uint256S("0x11"), 0);
+    legTx.vout.emplace_back(100 * COIN, CScript() << OP_TRUE);
+    BOOST_CHECK(!TxCreatesPQCOutput(CTransaction(legTx)));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

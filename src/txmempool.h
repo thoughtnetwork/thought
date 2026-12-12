@@ -594,6 +594,7 @@ public:
     void removeProTxKeyChangedConflicts(const CTransaction &tx, const uint256& proTxHash, const uint256& newKeyHash);
     void removeProTxConflicts(const CTransaction &tx);
     void removeForBlock(const std::vector<CTransactionRef>& vtx, unsigned int nBlockHeight);
+    void removeForPQCWindowClosed();
 
     void clear();
     void _clear(); //lock free
@@ -770,6 +771,12 @@ private:
      */
     void removeUnchecked(txiter entry, MemPoolRemovalReason reason = MemPoolRemovalReason::UNKNOWN);
 };
+
+/**
+ * Returns true if a non-coinbase transaction creates a P2PQH output or registers/updates
+ * a DIP-3 masternode payout to a P2PQH script (disallowed when PQC conversion window is closed).
+ */
+bool TxCreatesPQCOutput(const CTransaction& tx);
 
 /** 
  * CCoinsView that brings transactions from a memorypool into view.

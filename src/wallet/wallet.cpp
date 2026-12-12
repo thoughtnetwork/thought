@@ -3608,8 +3608,20 @@ bool CWallet::CreateTransaction(const std::vector<CRecipient>& vecSend, CWalletT
                         CScript scriptChange;
 
                         // coin control: send change to custom address
-                        if (coinControl && !boost::get<CNoDestination>(&coinControl->destChange))
+                        if (coinControl && !boost::get<CNoDestination>(&coinControl->destChange)) {
                             scriptChange = GetScriptForDestination(coinControl->destChange);
+                            if (scriptChange.IsPayToPQPubKeyHash()) {
+                                const int nNextHeight = chainActive.Height() + 1;
+                                if (nNextHeight < GetPQCActivationHeight(Params().GetConsensus())) {
+                                    strFailReason = _("PQC (P2PQH) change outputs are not active yet (bad-txns-pqc-not-active)");
+                                    return false;
+                                }
+                                if (!IsPQCConversionOpen(nNextHeight, Params().GetConsensus())) {
+                                    strFailReason = _("PQC (P2PQH) conversion window is closed by SPORK_26 (bad-txns-pqc-window-closed)");
+                                    return false;
+                                }
+                            }
+                        }
 
                         // no coin control: send change to newly generated address
                         else

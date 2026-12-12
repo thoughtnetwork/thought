@@ -207,7 +207,9 @@ UniValue dumppqseed(const JSONRPCRequest& request)
         throw JSONRPCError(RPC_WALLET_ERROR, "Failed to decrypt PQC master seed");
 
     std::string seedHex = HexStr(plainSeed.begin(), plainSeed.end());
-    memory_cleanse(&plainSeed[0], plainSeed.size());
+    if (!plainSeed.empty()) {
+        memory_cleanse(&plainSeed[0], plainSeed.size());
+    }
 
     UniValue nextIdx(UniValue::VOBJ);
     nextIdx.push_back(Pair("ml_dsa_65_external", (int64_t)meta.nExternalMLDSA));

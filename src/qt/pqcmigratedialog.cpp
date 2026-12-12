@@ -34,7 +34,7 @@
 #include <QTextEdit>
 #include <QVBoxLayout>
 
-static const int MAX_PQC_SWEEP_INPUTS = 200;
+static const int MAX_PQC_SWEEP_INPUTS = 120;
 
 PQCMigrateDialog::PQCMigrateDialog(const PlatformStyle *_platformStyle, QWidget *parent) :
     QDialog(parent),

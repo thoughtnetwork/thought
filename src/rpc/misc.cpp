@@ -297,7 +297,40 @@ UniValue spork(const JSONRPCRequest& request)
         // SPORK VALUE
         int64_t nValue = request.params[1].get_int64();
 
-        if (nSporkID == SPORK_26_PQC_CUTOFF_HEIGHT && nValue < 4070908800LL) {
+        if (nSporkID == SPORK_25_V185_ACTIVATION_HEIGHT) {
+            int nTipHeight = 0;
+            {
+                LOCK(cs_main);
+                if (chainActive.Tip()) {
+                    nTipHeight = chainActive.Height();
+                }
+            }
+            const int nCurActivation = GetV185ActivationHeight(Params().GetConsensus());
+            if (nTipHeight >= nCurActivation) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                    strprintf("SPORK_25_V185_ACTIVATION_HEIGHT is already active at height %d (current height %d) and cannot be modified",
+                              nCurActivation, nTipHeight));
+            }
+            if (nValue != 4070908800LL) {
+                if (nValue <= 0 || nValue >= std::numeric_limits<int>::max()) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER,
+                        strprintf("SPORK_25_V185_ACTIVATION_HEIGHT (%lld) must be a positive block height or 4070908800 (disabled)",
+                                  (long long)nValue));
+                }
+                if (nValue <= nTipHeight) {
+                    throw JSONRPCError(RPC_INVALID_PARAMETER,
+                        strprintf("SPORK_25_V185_ACTIVATION_HEIGHT (%lld) must be greater than current chain height (%d)",
+                                  (long long)nValue, nTipHeight));
+                }
+            }
+        }
+
+        if (nSporkID == SPORK_26_PQC_CUTOFF_HEIGHT && nValue != 4070908800LL) {
+            if (nValue <= 0 || nValue >= std::numeric_limits<int>::max()) {
+                throw JSONRPCError(RPC_INVALID_PARAMETER,
+                    strprintf("SPORK_26_PQC_CUTOFF_HEIGHT (%lld) must be a positive block height or 4070908800 (disabled)",
+                              (long long)nValue));
+            }
             const int64_t nSpork25 = sporkManager.GetSporkValue(SPORK_25_V185_ACTIVATION_HEIGHT);
             if (nSpork25 <= 0 || nSpork25 >= 4070908800LL) {
                 throw JSONRPCError(RPC_INVALID_PARAMETER,
@@ -329,7 +362,6 @@ UniValue spork(const JSONRPCRequest& request)
 
         //broadcast new spork
         if(sporkManager.UpdateSpork(nSporkID, nValue, *g_connman)){
-            sporkManager.ExecuteSpork(nSporkID, nValue);
             return "success";
         } else {
             throw std::runtime_error(

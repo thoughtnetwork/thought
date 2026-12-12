@@ -1027,6 +1027,53 @@ void CTxMemPool::removeForBlock(const std::vector<CTransactionRef>& vtx, unsigne
     blockSinceLastRollingFeeBump = true;
 }
 
+bool TxCreatesPQCOutput(const CTransaction& tx)
+{
+    if (tx.IsCoinBase())
+        return false;
+
+    for (const CTxOut& txout : tx.vout) {
+        if (txout.scriptPubKey.IsPayToPQPubKeyHash())
+            return true;
+    }
+
+    if (tx.nVersion == 3) {
+        if (tx.nType == TRANSACTION_PROVIDER_REGISTER) {
+            CProRegTx ptx;
+            if (GetTxPayload(tx, ptx) && ptx.scriptPayout.IsPayToPQPubKeyHash())
+                return true;
+        } else if (tx.nType == TRANSACTION_PROVIDER_UPDATE_REGISTRAR) {
+            CProUpRegTx ptx;
+            if (GetTxPayload(tx, ptx) && ptx.scriptPayout.IsPayToPQPubKeyHash())
+                return true;
+        } else if (tx.nType == TRANSACTION_PROVIDER_UPDATE_SERVICE) {
+            CProUpServTx ptx;
+            if (GetTxPayload(tx, ptx) && ptx.scriptOperatorPayout.IsPayToPQPubKeyHash())
+                return true;
+        }
+    }
+
+    return false;
+}
+
+void CTxMemPool::removeForPQCWindowClosed()
+{
+    LOCK(cs);
+    std::vector<uint256> toRemove;
+    for (indexed_transaction_set::const_iterator it = mapTx.begin(); it != mapTx.end(); ++it) {
+        if (TxCreatesPQCOutput(it->GetTx())) {
+            toRemove.push_back(it->GetTx().GetHash());
+        }
+    }
+    for (const uint256& hash : toRemove) {
+        indexed_transaction_set::iterator it = mapTx.find(hash);
+        if (it != mapTx.end()) {
+            LogPrintf("CTxMemPool::removeForPQCWindowClosed -- evicting tx %s (PQC conversion window closed)\n", hash.ToString());
+            removeRecursive(it->GetTx(), MemPoolRemovalReason::CONFLICT);
+        }
+    }
+}
+
 void CTxMemPool::_clear()
 {
     mapLinks.clear();

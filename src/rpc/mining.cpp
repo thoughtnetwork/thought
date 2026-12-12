@@ -551,8 +551,12 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
             nTransactionsUpdatedLastLP = nTransactionsUpdatedLast;
         }
 
-        // Release the wallet and main lock while waiting
-        const int nWatchedForkHeight = GetV185ActivationHeight(Params().GetConsensus());
+        // Release the wallet and main lock while waiting (snapshot tip fields while cs_main is held)
+        const Consensus::Params& watchParams = Params().GetConsensus();
+        const int nWatchedForkHeight = GetV185ActivationHeight(watchParams);
+        const int nWatchedCutoffHeight = GetPQCCutoffHeight(watchParams);
+        const int nWatchedTipHeight = chainActive.Tip() ? chainActive.Tip()->nHeight : 0;
+        const int64_t nWatchedTipTime = chainActive.Tip() ? chainActive.Tip()->GetBlockTime() : 0;
         LEAVE_CRITICAL_SECTION(cs_main);
         {
             checktxtime = boost::get_system_time() + boost::posix_time::minutes(1);
@@ -562,16 +566,16 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
             {
                 if (!cvBlockChange.timed_wait(lock, checktxtime))
                 {
-                    // Timeout: Check transactions, spork activation changes, or live Cuckoo v2 decay
+                    // Timeout: Check transactions, spork activation/cutoff changes, or live Cuckoo v2 decay
                     if (mempool.GetTransactionsUpdated() != nTransactionsUpdatedLastLP)
                         break;
-                    const Consensus::Params& lpParams = Params().GetConsensus();
-                    const int nCurForkHeight = GetV185ActivationHeight(lpParams);
+                    const int nCurForkHeight = GetV185ActivationHeight(watchParams);
                     if (nCurForkHeight != nWatchedForkHeight)
                         break;
-                    CBlockIndex* ptipLP = chainActive.Tip();
-                    if (ptipLP && ptipLP->nHeight + 1 >= nCurForkHeight &&
-                        GetAdjustedTime() - ptipLP->GetBlockTime() > lpParams.nCuckooV2DecayGracePeriod)
+                    if (GetPQCCutoffHeight(watchParams) != nWatchedCutoffHeight)
+                        break;
+                    if (nWatchedTipHeight + 1 >= nCurForkHeight &&
+                        GetAdjustedTime() - nWatchedTipTime > watchParams.nCuckooV2DecayGracePeriod)
                         break;
                     checktxtime += boost::posix_time::seconds(10);
                 }
@@ -588,10 +592,13 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
     static CBlockIndex* pindexPrev;
     static int64_t nStart;
     static int nLastForkHeight = -1;
+    static int nLastCutoffHeight = -1;
     static std::unique_ptr<CBlockTemplate> pblocktemplate;
     const int nCurrentForkHeight = GetV185ActivationHeight(Params().GetConsensus());
+    const int nCurrentCutoffHeight = GetPQCCutoffHeight(Params().GetConsensus());
     if (pindexPrev != chainActive.Tip() ||
         nLastForkHeight != nCurrentForkHeight ||
+        nLastCutoffHeight != nCurrentCutoffHeight ||
         (mempool.GetTransactionsUpdated() != nTransactionsUpdatedLast && GetTime() - nStart > 5))
     {
         // Clear pindexPrev so future calls make a new block, despite any failures from here on
@@ -611,6 +618,7 @@ UniValue getblocktemplate(const JSONRPCRequest& request)
         // Need to update only after we know CreateNewBlock succeeded
         pindexPrev = pindexPrevNew;
         nLastForkHeight = nCurrentForkHeight;
+        nLastCutoffHeight = nCurrentCutoffHeight;
     }
     CBlock* pblock = &pblocktemplate->block; // pointer for convenience
     const Consensus::Params& consensusParams = Params().GetConsensus();

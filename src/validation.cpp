@@ -2715,6 +2715,9 @@ bool static ConnectTip(CValidationState& state, const CChainParams& chainparams,
     LogPrint("bench", "  - Writing chainstate: %.2fms [%.2fs]\n", (nTime5 - nTime4) * 0.001, nTimeChainState * 0.000001);
     // Remove conflicting transactions from the mempool.;
     mempool.removeForBlock(blockConnecting.vtx, pindexNew->nHeight);
+    if (!IsPQCConversionOpen(pindexNew->nHeight + 1, chainparams.GetConsensus())) {
+        mempool.removeForPQCWindowClosed();
+    }
     // Update chainActive & related variables.
     UpdateTip(pindexNew, chainparams);
 

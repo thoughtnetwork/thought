@@ -10,6 +10,7 @@
 #include "messagesigner.h"
 #include "net_processing.h"
 #include "netmessagemaker.h"
+#include "txmempool.h"
 #include "version.h"
 
 #include <limits>
@@ -199,7 +200,7 @@ void CSporkManager::ProcessSpork(CNode* pfrom, const std::string& strCommand, CD
 
 }
 
-void CSporkManager::ExecuteSpork(int nSporkID, int nValue)
+void CSporkManager::ExecuteSpork(int nSporkID, int64_t nValue)
 {
     //correct fork via spork technology
     if(nSporkID == SPORK_12_RECONSIDER_BLOCKS && nValue > 0) {
@@ -216,14 +217,14 @@ void CSporkManager::ExecuteSpork(int nSporkID, int nValue)
         }
 
         if(nValue > nMaxBlocks) {
-            LogPrintf("CSporkManager::ExecuteSpork -- ERROR: Trying to reconsider too many blocks %d/%d\n", nValue, nMaxBlocks);
+            LogPrintf("CSporkManager::ExecuteSpork -- ERROR: Trying to reconsider too many blocks %lld/%lld\n", (long long)nValue, (long long)nMaxBlocks);
             return;
         }
 
 
-        LogPrintf("CSporkManager::ExecuteSpork -- Reconsider Last %d Blocks\n", nValue);
+        LogPrintf("CSporkManager::ExecuteSpork -- Reconsider Last %lld Blocks\n", (long long)nValue);
 
-        ReprocessBlocks(nValue);
+        ReprocessBlocks(static_cast<int>(nValue));
         nTimeExecuted = GetTime();
     } else if (nSporkID == SPORK_25_V185_ACTIVATION_HEIGHT) {
         int nTipHeight = 0;
@@ -234,10 +235,24 @@ void CSporkManager::ExecuteSpork(int nSporkID, int nValue)
             }
         }
         const int nActivationHeight = GetV185ActivationHeight(Params().GetConsensus());
-        LogPrintf("CSporkManager::ExecuteSpork -- SPORK_25_V185_ACTIVATION_HEIGHT updated to %d (effective=%d, tip=%d)\n",
-                  nValue, nActivationHeight, nTipHeight);
+        LogPrintf("CSporkManager::ExecuteSpork -- SPORK_25_V185_ACTIVATION_HEIGHT updated to %lld (effective=%d, tip=%d)\n",
+                  (long long)nValue, nActivationHeight, nTipHeight);
         if (nTipHeight >= nActivationHeight && g_connman) {
             DisconnectPre185Peers(*g_connman);
+        }
+    } else if (nSporkID == SPORK_26_PQC_CUTOFF_HEIGHT) {
+        int nTipHeight = 0;
+        {
+            LOCK(cs_main);
+            if (chainActive.Tip()) {
+                nTipHeight = chainActive.Tip()->nHeight;
+            }
+        }
+        const int nCutoffHeight = GetPQCCutoffHeight(Params().GetConsensus());
+        LogPrintf("CSporkManager::ExecuteSpork -- SPORK_26_PQC_CUTOFF_HEIGHT updated to %lld (effective=%d, tip=%d)\n",
+                  (long long)nValue, nCutoffHeight, nTipHeight);
+        if (!IsPQCConversionOpen(nTipHeight + 1, Params().GetConsensus())) {
+            mempool.removeForPQCWindowClosed();
         }
     }
 }
@@ -272,7 +287,7 @@ bool CSporkManager::UpdateSpork(int nSporkID, int64_t nValue, CConnman& connman)
         }
         int64_t nActiveValue = 0;
         if (SporkValueIsActive(nSporkID, nActiveValue)) {
-            ExecuteSpork(nSporkID, static_cast<int>(nActiveValue));
+            ExecuteSpork(nSporkID, nActiveValue);
         }
         return true;
     }

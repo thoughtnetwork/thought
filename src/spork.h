@@ -224,10 +224,8 @@ public:
 
     /**
      * ExecuteSpork is used to perform certain actions based on the spork value.
-     *
-     * Currently only used with Spork 12.
      */
-    void ExecuteSpork(int nSporkID, int nValue);
+    void ExecuteSpork(int nSporkID, int64_t nValue);
 
     /**
      * UpdateSpork is used by the spork RPC command to set a new spork value, sign

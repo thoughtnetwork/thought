@@ -135,12 +135,18 @@ bool solve(CBlockHeader &header, Consensus::Params const &params, int nHeight)
     for (header.nNonce = 0; ; header.nNonce += 1) {
         ctx.SetHeader(header);
 
-        while (auto sol = ctx.GetNextSolution()) {
-            assert(sol->size() == PROOFSIZE);
-            std::memcpy(header.cuckooProof, sol->data(), sizeof(uint32_t) * PROOFSIZE);
-            if (CheckProofOfWork(header, header.GetHash(), header.nBits, params, nHeight)) {
-                return true;
+        try {
+            while (auto sol = ctx.GetNextSolution()) {
+                if (sol->size() != PROOFSIZE) {
+                    continue;
+                }
+                std::memcpy(header.cuckooProof, sol->data(), sizeof(uint32_t) * PROOFSIZE);
+                if (CheckProofOfWork(header, header.GetHash(), header.nBits, params, nHeight)) {
+                    return true;
+                }
             }
+        } catch (const std::runtime_error&) {
+            // Rare graph path-length overflow: skip nonce cleanly
         }
         if (header.nNonce == std::numeric_limits<uint32_t>::max()) {
             break;

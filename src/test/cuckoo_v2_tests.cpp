@@ -18,6 +18,7 @@
 #include "script/standard.h"
 #include "spork.h"
 #include "test/test_thought.h"
+#include "versionbits.h"
 
 #include <boost/test/unit_test.hpp>
 #include <cmath>
@@ -291,6 +292,89 @@ BOOST_AUTO_TEST_CASE(protx_pqc_collateral_and_payout)
     // 2. Post-H_185 (stateless / active): atomic 314,000 THT P2PQH internal collateral + P2PQH payout ACCEPTED
     CValidationState statePost;
     BOOST_CHECK(CheckProRegTx(CTransaction(tx), nullptr, statePost));
+}
+
+BOOST_AUTO_TEST_CASE(cuckoo_v2_adversarial_headers_and_bounds)
+{
+    SelectParams(CBaseChainParams::MAIN);
+    Consensus::Params params = Params().GetConsensus();
+    params.CuckooV2ForkBlockHeight = 1000;
+    params.fPowNoRetargeting = false;
+    const uint32_t powLimitBits = UintToArith256(params.cuckooPowLimitV2).GetCompact();
+
+    // 1. cuckoo::verify adversarial proof arrays
+    unsigned char hdrHash[32];
+    memset(hdrHash, 0x42, sizeof(hdrHash));
+    uint32_t nonces[cuckoo::PROOFSIZE];
+
+    // All zeros -> duplicate nonces -> POW_TOO_SMALL
+    memset(nonces, 0, sizeof(nonces));
+    BOOST_CHECK_EQUAL(cuckoo::verify(nonces, hdrHash, 29, true), cuckoo::POW_TOO_SMALL);
+
+    // Strictly increasing but last nonce == edgemask + 1 (2^28) -> POW_TOO_BIG in strict v2 mode
+    for (uint32_t i = 0; i < cuckoo::PROOFSIZE; ++i) nonces[i] = i;
+    nonces[cuckoo::PROOFSIZE - 1] = (1U << 28);
+    BOOST_CHECK_EQUAL(cuckoo::verify(nonces, hdrHash, 29, true), cuckoo::POW_TOO_BIG);
+
+    // UINT32_MAX nonce -> POW_TOO_BIG
+    nonces[cuckoo::PROOFSIZE - 1] = 0xffffffffU;
+    BOOST_CHECK_EQUAL(cuckoo::verify(nonces, hdrHash, 29, true), cuckoo::POW_TOO_BIG);
+
+    // Unsorted nonces -> POW_TOO_SMALL
+    for (uint32_t i = 0; i < cuckoo::PROOFSIZE; ++i) nonces[i] = i + 1;
+    std::swap(nonces[10], nonces[11]);
+    BOOST_CHECK_EQUAL(cuckoo::verify(nonces, hdrHash, 29, true), cuckoo::POW_TOO_SMALL);
+
+    // 2. CheckProofOfWork rejects invalid nBits (0, negative, overflow, > powLimit) and non-Cuckoo post-H_185
+    CBlockHeader badHdr;
+    badHdr.nVersion = VERSIONBITS_TOP_BITS | CUCKOO_HARDFORK_VERSION_MASK;
+    badHdr.nTime = 1800000000;
+    for (uint32_t i = 0; i < cuckoo::PROOFSIZE; ++i) badHdr.cuckooProof[i] = i;
+
+    const int forkH = params.CuckooV2ForkBlockHeight;
+    BOOST_CHECK(!CheckProofOfWork(badHdr, badHdr.GetHash(), 0, params, forkH));
+    BOOST_CHECK(!CheckProofOfWork(badHdr, badHdr.GetHash(), 0x1d80ffffU, params, forkH)); // negative
+    BOOST_CHECK(!CheckProofOfWork(badHdr, badHdr.GetHash(), 0x2200ffffU, params, forkH)); // overflow / > powLimit
+    BOOST_CHECK(!CheckProofOfWork(badHdr, badHdr.GetHash(), powLimitBits, params, forkH)); // invalid cycle
+
+    // Non-Cuckoo (SHA) header MUST be rejected at/after H_185
+    CBlockHeader shaHdr;
+    shaHdr.nVersion = VERSIONBITS_TOP_BITS; // no CUCKOO_HARDFORK_VERSION_MASK
+    shaHdr.nBits = powLimitBits;
+    BOOST_CHECK(!CheckProofOfWork(shaHdr, shaHdr.GetHash(), powLimitBits, params, forkH));
+
+    // 3. GetNextWorkRequiredCuckooV2 extreme timestamp boundaries never crash/overflow
+    std::vector<CBlockIndex> chain(2);
+    chain[0].nHeight = forkH;
+    chain[0].nTime = 1800000000;
+    chain[0].nBits = powLimitBits;
+    chain[0].pprev = nullptr;
+    chain[0].pskip = nullptr;
+
+    chain[1].nHeight = forkH + 1;
+    chain[1].nTime = 1800000000;
+    chain[1].nBits = powLimitBits;
+    chain[1].pprev = &chain[0];
+    chain[1].pskip = &chain[0];
+
+    CBlockHeader cand;
+    // Huge positive future time -> clamps cleanly to powLimitV2
+    cand.nTime = 0xffffffffU;
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(&chain[1], &cand, params), powLimitBits);
+
+    // Candidate time before previous block time (negative dt) -> no crash, no decay applied
+    cand.nTime = chain[1].nTime - 10000;
+    uint32_t bitsNegDt = GetNextWorkRequired(&chain[1], &cand, params);
+    BOOST_CHECK(bitsNegDt != 0);
+
+    // Extreme negative ASERT exponent (prev block timestamp far before anchor) -> clamps cleanly >= target 1
+    chain[1].nTime = 1;
+    cand.nTime = 2;
+    uint32_t bitsExtremeHard = GetNextWorkRequired(&chain[1], &cand, params);
+    arith_uint256 tHard;
+    bool fNeg = true, fOv = true;
+    tHard.SetCompact(bitsExtremeHard, &fNeg, &fOv);
+    BOOST_CHECK(!fNeg && !fOv && tHard >= arith_uint256(1) && tHard <= UintToArith256(params.cuckooPowLimitV2));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

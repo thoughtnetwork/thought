@@ -280,10 +280,14 @@ bool BlockAssembler::TestPackage(uint64_t packageSize, unsigned int packageSigOp
 
 // Perform transaction-level checks before adding to block:
 // - transaction finality (locktime)
+// - PQC conversion window gating (SPORK_25 / SPORK_26)
 bool BlockAssembler::TestPackageTransactions(const CTxMemPool::setEntries& package)
 {
+    const bool fPQCWindowOpen = IsPQCConversionOpen(nHeight, chainparams.GetConsensus());
     BOOST_FOREACH (const CTxMemPool::txiter it, package) {
         if (!IsFinalTx(it->GetTx(), nHeight, nLockTimeCutoff))
+            return false;
+        if (!fPQCWindowOpen && TxCreatesPQCOutput(it->GetTx()))
             return false;
     }
     return true;
@@ -324,6 +328,9 @@ bool BlockAssembler::TestForBlock(CTxMemPool::txiter iter)
     // This can be removed once MTP is always enforced
     // as long as reorgs keep the mempool consistent.
     if (!IsFinalTx(iter->GetTx(), nHeight, nLockTimeCutoff))
+        return false;
+
+    if (!IsPQCConversionOpen(nHeight, chainparams.GetConsensus()) && TxCreatesPQCOutput(iter->GetTx()))
         return false;
 
     return true;

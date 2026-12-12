@@ -854,7 +854,9 @@ bool WalletModel::getPQMasterSeedHex(QString& hexSeedOut, uint32_t& nextSlhIdx, 
         return false;
     }
     std::string hex = HexStr(plainSeed.begin(), plainSeed.end());
-    memory_cleanse(&plainSeed[0], plainSeed.size());
+    if (!plainSeed.empty()) {
+        memory_cleanse(&plainSeed[0], plainSeed.size());
+    }
 
     hexSeedOut = QString::fromStdString(hex);
     nextSlhIdx = meta.nExternalSLHDSA;

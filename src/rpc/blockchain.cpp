@@ -1293,10 +1293,12 @@ UniValue exportpqsnapshot(const JSONRPCRequest& request)
         ofs.flush();
         if (!ofs.good()) {
             ofs.close();
+            std::remove(tmpPath.c_str());
             throw JSONRPCError(RPC_INTERNAL_ERROR, strprintf("Failed writing snapshot output file: %s", tmpPath));
         }
         ofs.close();
         if (std::rename(tmpPath.c_str(), strOutputPath.c_str()) != 0) {
+            std::remove(tmpPath.c_str());
             throw JSONRPCError(RPC_INTERNAL_ERROR, strprintf("Failed finalizing snapshot output file: %s", strOutputPath));
         }
         ret.push_back(Pair("output_path", strOutputPath));
