@@ -188,8 +188,8 @@ public:
         consensus.nBudgetPaymentsStartBlock = 385627; // actual historical value
         consensus.nBudgetPaymentsCycleBlocks = 26700; // ~(60*24*30)/1.618, actual number of blocks per month is 324846 / 12 = 27070
         consensus.nBudgetPaymentsWindowBlocks = 100;
-        consensus.nSuperblockStartBlock = 20000000; // Approx never
-        consensus.nSuperblockStartHash = uint256S("0052548ec1345c8769322d9298297cefd5aa65504a02619a128bfb62d11d89f9"); // update this
+        consensus.nSuperblockStartBlock = 20000000; // Superblocks disabled (approx never; kept below INT_MAX to avoid overflow in GetNearestSuperblocksHeights)
+        consensus.nSuperblockStartHash = uint256(); // Disabled — null hash prevents bad-sb-start halt
         consensus.nSuperblockCycle = 26700; // ~(60*24*30)/1.618, actual number of blocks per month is 324846 / 12 = 27070
         consensus.nGovernanceMinQuorum = 40;
         consensus.nGovernanceFilterElements = 20000;
