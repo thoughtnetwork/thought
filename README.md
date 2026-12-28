@@ -1,5 +1,5 @@
-Thought Core staging tree 0.18.4
-===============================
+Thought Core
+============
 
 https://thought.live
 
@@ -16,7 +16,10 @@ source software which enables the use of this currency.
 For more information, see https://thought.live.
 
 For an immediately useable binary version of the Thought Core software, see
-https://github.com/thoughtnetwork/thought-wallet.
+https://github.com/thoughtnetwork/thought/releases.
+
+For upgrade guides and documentation, see
+https://github.com/thoughtnetwork/thought/wiki.
 
 
 License
